@@ -272,7 +272,7 @@ export const WEB_MCP_TOOL_DEFINITIONS = Object.freeze([
         reuseCachedOntology: Object.freeze({
           type: "boolean",
           description:
-            "Allow this page to reuse an eligible OWL parse result after checking the current root, imports and limits. Omission and true permit reuse. False forces a fresh parse. Every value uses the configured acquisition policy.",
+            "Omission and true permit reuse of a validated OWL parse result. False forces a fresh parse. Every value uses the configured acquisition policy.",
         }),
         source: Object.freeze({
           description: "Where the ontology comes from.",
