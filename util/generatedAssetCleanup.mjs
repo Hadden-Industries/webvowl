@@ -17,6 +17,7 @@ import { basename, dirname, join, resolve, win32 } from "node:path";
 
 import {
   allProductionInputsAreCommitted,
+  createCopiedSourceCheck,
   measureReleaseSource,
   releaseSourceApproval,
 } from "./releaseSource.mjs";
@@ -43,11 +44,15 @@ function productionReceipt(bytes) {
   } catch {
     return undefined;
   }
-  const clean =
-    receipt?.schemaVersion === 1 && receipt.sourceInputSha256 === undefined;
-  const measured =
-    receipt?.schemaVersion === 2 && validHash(receipt.sourceInputSha256);
-  return (clean || measured) &&
+  const version = receipt?.schemaVersion;
+  const clean = receipt?.sourceInputSha256 === undefined;
+  const measured = validHash(receipt?.sourceInputSha256);
+  // Older receipts retain ownership of their control file during rebuild.
+  const recognized =
+    (version === 1 && clean) ||
+    (version === 2 && measured) ||
+    (version === 3 && (clean || measured));
+  return recognized &&
     receipt.mode === "production" &&
     validBuildAttempt(receipt.buildAttempt) &&
     validHash(receipt.manifestSha256) &&
@@ -350,7 +355,7 @@ export function readProductionBuild(repository) {
   const receipt = productionReceipt(receiptBytes);
   const manifestSha256 = sha256(manifestBytes);
   if (
-    !receipt ||
+    receipt?.schemaVersion !== 3 ||
     receipt.buildAttempt !== attempt.toString() ||
     receipt.manifestSha256 !== manifestSha256
   )
@@ -401,6 +406,7 @@ export function createGeneratedAssetCleanupPlugin({
   let releaseRepository;
   let sourceRevision;
   let sourceInputSha256;
+  let checkCopiedSource;
   let enabled = false;
   let active = false;
   let wroteBundle = false;
@@ -467,9 +473,12 @@ export function createGeneratedAssetCleanupPlugin({
     name: "webvowl-generated-asset-cleanup",
     apply: "build",
     api: {
-      /** Call from the copy producer's buffer transform, before its write. */
-      recordCopiedAsset(name, bytes) {
-        if (active && enabled) record(name, bytes);
+      /** Record the copy producer's source path and original buffer before its write. */
+      recordCopiedAsset(name, bytes, source) {
+        if (active && enabled) {
+          checkCopiedSource?.(source, bytes);
+          record(name, bytes);
+        }
         return bytes;
       },
     },
@@ -495,6 +504,7 @@ export function createGeneratedAssetCleanupPlugin({
       releaseRepository = undefined;
       sourceRevision = undefined;
       sourceInputSha256 = undefined;
+      checkCopiedSource = undefined;
       if (!enabled) return;
       if (
         configuration.command === "build" &&
@@ -523,6 +533,11 @@ export function createGeneratedAssetCleanupPlugin({
           const approved = process.env[releaseSourceApproval];
           if (approved === undefined) {
             sourceRevision = cleanRevision(releaseRepository);
+            if (sourceRevision)
+              checkCopiedSource = createCopiedSourceCheck(
+                releaseRepository,
+                sourceRevision,
+              );
           } else {
             if (!validHash(approved))
               throw new Error(
@@ -535,6 +550,11 @@ export function createGeneratedAssetCleanupPlugin({
               );
             sourceRevision = measured.sourceRevision;
             sourceInputSha256 = measured.sourceInputSha256;
+            checkCopiedSource = createCopiedSourceCheck(
+              releaseRepository,
+              sourceRevision,
+              measured,
+            );
           }
         }
       }
@@ -719,7 +739,7 @@ export function createGeneratedAssetCleanupPlugin({
             outputDirectory,
             productionReleaseName,
             JSON.stringify({
-              schemaVersion: sourceInputSha256 ? 2 : 1,
+              schemaVersion: 3,
               mode: configuration.mode,
               buildAttempt,
               sourceRevision,

@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+import { sameFileVersion } from "./dependency-graph.mjs";
 import {
   inspectGeneratedAsset,
   readProductionBuild,
@@ -26,17 +27,6 @@ function sourceFile(outputDirectory, name) {
   if (!version.isFile())
     throw new Error(`Production asset is not a regular file: ${name}`);
   return { path, version };
-}
-
-function sameFileVersion(left, right) {
-  return (
-    left.isFile() &&
-    left.dev === right.dev &&
-    left.ino === right.ino &&
-    left.size === right.size &&
-    left.mtimeNs === right.mtimeNs &&
-    left.ctimeNs === right.ctimeNs
-  );
 }
 
 async function captureAsset(outputDirectory, directory, name, sha256, signal) {

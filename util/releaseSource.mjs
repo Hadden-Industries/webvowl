@@ -1,6 +1,6 @@
 /** Read-only measurement of the source inputs owned by the production build. */
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import {
   git,
   hashOwned,
+  isInside,
   nulRecords,
   safePath,
   sha256,
@@ -52,7 +53,8 @@ function physicalSourcePaths(root) {
       if (entry.isSymbolicLink())
         throw new Error(`Redirected release source path: ${path}`);
       if (entry.isDirectory()) visit(path);
-      else paths.push(path);
+      else if (entry.isFile()) paths.push(path);
+      else throw new Error(`Non-file release source input: ${path}`);
     }
   };
   for (const folder of sourceRoots) visit(folder);
@@ -71,6 +73,53 @@ function viteEnvironment() {
 
 const committedPaths = (root, revision) =>
   nulRecords(git(root, ["ls-tree", "-r", "--name-only", "-z", revision], true));
+
+/** Compare the copy tool's actual buffer with the selected committed or measured input. */
+export function createCopiedSourceCheck(repository, revision, measurement) {
+  const expected = new Map();
+  if (measurement) {
+    for (const { path, sha256: digest } of measurement.files)
+      if (digest !== null) expected.set(path, digest);
+  } else {
+    const tree = nulRecords(
+      git(repository, ["ls-tree", "-r", "-z", revision], true),
+    );
+    for (const record of tree) {
+      const separator = record.indexOf("\t");
+      const [mode, type, blob] = record.slice(0, separator).split(" ");
+      if ((mode === "100644" || mode === "100755") && type === "blob")
+        expected.set(record.slice(separator + 1), blob);
+    }
+  }
+  return (source, bytes) => {
+    if (
+      typeof source !== "string" ||
+      !isAbsolute(source) ||
+      !isInside(repository, source)
+    )
+      throw new Error(
+        "Copied source must identify the original file inside the release repository",
+      );
+    const name = safePath(relative(repository, source).split(sep).join("/"));
+    const digest = expected.get(name);
+    if (!digest)
+      throw new Error(
+        `Copied source was outside the selected release inputs: ${name}`,
+      );
+    const observed = measurement
+      ? sha256(bytes)
+      : git(
+          repository,
+          ["hash-object", "-t", "blob", "--no-filters", "--stdin"],
+          false,
+          { input: bytes },
+        ).trim();
+    if (observed !== digest)
+      throw new Error(
+        `Copied source bytes differ from the selected release input: ${name}`,
+      );
+  };
+}
 
 /** A clean Git status omits ignored source files and can hide flagged index entries. */
 export function allProductionInputsAreCommitted(root, revision) {

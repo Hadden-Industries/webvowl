@@ -127,8 +127,9 @@ npm run zip
 
 The archive is named `webvowl-<branch>-<short-sha>.zip` and contains the verified public production files under `webvowl/`.
 The ZIP command reopens the finished archive with Python and checks every member's path, decompressed size and SHA-256 before replacing an existing ZIP.
+Retain its success output with the source identity, manifest SHA-256 and archive SHA-256 for release verification.
 Operator files stay in `deploy/`.
-To package an older output directory or a development build, run the production build command from the source commit you want to release.
+Rebuild an output directory from an earlier release receipt or a development build before packaging it.
 
 #### Package an approved working tree
 
@@ -151,6 +152,8 @@ npm run zip
 
 The measurement covers the locked dependency declarations, working files and Vite environment inputs.
 Packaging checks the measurement again, and the build receipt records its digest separately from the base commit.
+The production build checks the selected source at build start and finalization.
+For static copies, it also checks the source path and original bytes Vite read against that selection.
 
 ### JSON quality and producer ownership
 

@@ -35,14 +35,17 @@ LOCAL_ONLY = {
 }
 
 FIXTURE_BUILD = """
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { build } from "vite";
 import { viteStaticCopy } from "vite-plugin-static-copy";
 import { createGeneratedAssetCleanupPlugin } from "./util/generatedAssetCleanup.mjs";
 
 const [root, mode, action] = process.argv.slice(1);
 const cleanup = createGeneratedAssetCleanupPlugin();
+const copyInput = join(root, "inputs/static/Review.bin");
+const originalCopy = readFileSync(copyInput);
+const transientInput = join(root, "inputs/static/Local.iml");
 await build({
   root,
   mode,
@@ -74,14 +77,34 @@ await build({
           writeFileSync(join(root, "inputs/assets/theme.css"), "/* changed by concurrent editor */");
       },
     },
+    {
+      name: "fixture-transient-copy-input",
+      writeBundle: {
+        order: "pre",
+        sequential: true,
+        handler() {
+          if (action === "copy-aba") writeFileSync(copyInput, "transient replacement");
+          if (action === "copy-transient-ignored") writeFileSync(transientInput, "transient ignored");
+        },
+      },
+    },
     ...viteStaticCopy({
       targets: [{
-        src: "inputs/static/Review.bin",
+        src: "inputs/static/*",
         dest: "static",
         rename: { stripBase: true },
         transform: {
           encoding: "buffer",
-          handler: (bytes) => cleanup.api.recordCopiedAsset("static/Review.bin", bytes),
+          handler(bytes, source) {
+            const name = basename(source);
+            if (action === "copy-aba" && name === "Review.bin") {
+              if (bytes.equals(originalCopy)) throw new Error("Fixture did not copy the changed bytes");
+              writeFileSync(copyInput, originalCopy);
+            }
+            if (action === "copy-transient-ignored" && name === "Local.iml")
+              unlinkSync(transientInput);
+            return cleanup.api.recordCopiedAsset("static/" + name, bytes, source);
+          },
         },
       }],
       silent: true,
@@ -181,7 +204,7 @@ class ReleaseZipTests(unittest.TestCase):
             message,
         )
 
-    def node(self, *args):
+    def node(self, *args, timeout=45):
         return subprocess.run(
             ["node", *args],
             cwd=REPOSITORY,
@@ -189,7 +212,7 @@ class ReleaseZipTests(unittest.TestCase):
             check=False,
             capture_output=True,
             encoding="utf-8",
-            timeout=45,
+            timeout=timeout,
         )
 
     def build_result(self, mode="production", action="write"):
@@ -229,6 +252,14 @@ class ReleaseZipTests(unittest.TestCase):
         )
         self.assertEqual(metadata["archiveName"], path.name)
         self.assertEqual(metadata["byteCount"], path.stat().st_size)
+        self.assertEqual(
+            metadata["archiveSha256"], hashlib.sha256(path.read_bytes()).hexdigest()
+        )
+        self.assertEqual(
+            metadata["manifestSha256"],
+            hashlib.sha256((self.deploy / MANIFEST).read_bytes()).hexdigest(),
+        )
+        self.assertEqual(metadata["sourceRevision"], self.git("rev-parse", "HEAD"))
         self.assert_archive_payload(path)
         self.assertEqual(list(self.stage_parent.iterdir()), [])
         return path
@@ -419,6 +450,109 @@ class ReleaseZipTests(unittest.TestCase):
                 )
                 self.assertEqual(path.read_bytes(), data)
                 path.unlink()
+
+    def test_copy_cannot_publish_transient_or_changed_then_restored_bytes(self):
+        archive = self.accepted_zip()
+        prior = archive.read_bytes()
+        copied = self.checkout / "inputs/static/Review.bin"
+        self.assertEqual(copied.read_bytes(), PUBLIC_PAYLOAD["static/Review.bin"])
+        transient = self.checkout / "inputs/static/Local.iml"
+        for measured in [False, True]:
+            if measured:
+                copied.write_bytes(b"\x00approved working copy")
+                self.env["WEBVOWL_APPROVED_SOURCE_SHA256"] = self.measure_source()[
+                    "sourceInputSha256"
+                ]
+            approved = copied.read_bytes()
+            for action in ["copy-aba", "copy-transient-ignored"]:
+                with self.subTest(measured=measured, action=action):
+                    result = self.build_result(action=action)
+                    self.assertEqual(copied.read_bytes(), approved)
+                    self.assertFalse(transient.exists())
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Copied source", result.stderr)
+                    self.assertEqual(archive.read_bytes(), prior)
+                    self.assertFalse((self.deploy / "static/Local.iml").exists())
+            self.build()
+            result = self.package()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assert_archive_payload(
+                archive, PUBLIC_PAYLOAD | {"static/Review.bin": approved}
+            )
+            prior = archive.read_bytes()
+
+    def test_older_build_receipts_keep_ownership_and_require_a_new_build(self):
+        archive = self.accepted_zip()
+        receipt = self.deploy / ".vite/webvowl-production-release.json"
+        for old_schema in [1, 2]:
+            if old_schema == 2:
+                self.env["WEBVOWL_APPROVED_SOURCE_SHA256"] = self.measure_source()[
+                    "sourceInputSha256"
+                ]
+                self.build()
+            current = json.loads(receipt.read_bytes())
+            self.assertEqual(current["schemaVersion"], 3)
+            previous_archive = archive.read_bytes()
+            receipt.write_text(
+                json.dumps(current | {"schemaVersion": old_schema}), encoding="utf-8"
+            )
+            self.assert_package_refusal(
+                archive, previous_archive, "Verified production build required"
+            )
+            self.build()
+            self.assertEqual(json.loads(receipt.read_bytes())["schemaVersion"], 3)
+            self.assertEqual(self.package().returncode, 0)
+            self.assert_archive_payload(archive)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "POSIX FIFO is required")
+    def test_measured_source_rejects_fifo_without_waiting_for_a_writer(self):
+        path = self.checkout / "src" / "pipe"
+        path.parent.mkdir()
+        os.mkfifo(path)
+        self.assertTrue(stat.S_ISFIFO(path.stat().st_mode))
+        result = self.node(
+            "util/releaseSource.mjs", "--repository", str(self.checkout), timeout=8
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Non-file release source input", result.stderr)
+
+    def test_owned_file_hash_refuses_nonregular_and_swapped_inputs(self):
+        result = self.node(
+            "--input-type=module",
+            "--eval",
+            """
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { join } from "node:path";
+import { hashOwned } from "./util/dependency-graph.mjs";
+const root = process.argv[1];
+const file = join(root, "inputs", "regular.bin");
+const replacement = join(root, "inputs", "replacement.bin");
+const directory = join(root, "inputs", "font");
+fs.writeFileSync(file, "original");
+fs.writeFileSync(replacement, "switched");
+fs.mkdirSync(directory);
+const open = fs.openSync;
+let attempted = false;
+let swap = false;
+fs.openSync = (path, flags) => {
+  if (path === directory) attempted = true;
+  if (swap && path === file) fs.renameSync(replacement, file);
+  return open(path, flags);
+};
+syncBuiltinESMExports();
+assert.throws(() => hashOwned(root, "inputs/font"), /Non-file input/);
+assert.equal(attempted, false);
+assert.equal(hashOwned(root, "inputs/regular.bin").length, 64);
+swap = true;
+assert.throws(() => hashOwned(root, "inputs/regular.bin"), /Input changed during capture/);
+assert.equal(fs.readFileSync(file, "utf8"), "switched");
+""",
+            "--",
+            str(self.checkout),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def measure_source(self):
         result = self.node("util/releaseSource.mjs", "--repository", str(self.checkout))
@@ -710,6 +844,36 @@ await createProjectArchive(process.argv[1], { signal: cancellation.signal });
 """
         self.assert_package_refusal(
             path, previous_bytes, "cancelled during readback", running_readback
+        )
+
+    def test_zip_changed_after_readback_cannot_replace_previous_archive(self):
+        path = self.accepted_zip()
+        previous_bytes = path.read_bytes()
+        after_readback = """
+import childProcess from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const spawn = childProcess.spawn;
+childProcess.spawn = function(executable, args, options) {
+  const child = spawn.call(this, executable, args, options);
+  if (args.some((arg) => arg.endsWith("verify_release_zip.py"))) {
+    child.once("close", (code) => {
+      if (code !== 0) return;
+      const candidate = args.at(-1);
+      const bytes = readFileSync(candidate);
+      bytes[0] ^= 1;
+      writeFileSync(candidate, bytes);
+    });
+  }
+  return child;
+};
+syncBuiltinESMExports();
+"""
+        self.assert_package_refusal(
+            path,
+            previous_bytes,
+            "ZIP candidate changed before publication",
+            after_readback + ZIP_ENTRY_POINT,
         )
 
 

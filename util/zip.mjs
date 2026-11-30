@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { createReadStream, renameSync } from "node:fs";
+import { createReadStream, lstatSync, renameSync } from "node:fs";
 import { open, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import { ZipArchive } from "archiver";
 
+import { sameFileVersion } from "./dependency-graph.mjs";
 import { createReleaseStage } from "./releaseStaging.mjs";
 import {
   repositoryPythonExecutable,
@@ -90,11 +91,12 @@ async function verifyArchive(python, path, entries, signal) {
   const child = spawn(
     python,
     ["-B", "-X", "utf8", "-I", pythonVerifier, path],
-    { stdio: ["pipe", "ignore", "pipe"], windowsHide: true, signal },
+    { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, signal },
   );
   let processError;
   let inputError;
   let diagnostic = "";
+  let output = "";
   child.on("error", (error) => {
     processError = error;
   });
@@ -103,6 +105,9 @@ async function verifyArchive(python, path, entries, signal) {
   });
   child.stderr.setEncoding("utf8").on("data", (chunk) => {
     diagnostic = (diagnostic + chunk).slice(0, 2048);
+  });
+  child.stdout.setEncoding("utf8").on("data", (chunk) => {
+    output = (output + chunk).slice(0, 128);
   });
   const closed = new Promise((resolve) => {
     child.once("close", (status, termination) =>
@@ -119,6 +124,12 @@ async function verifyArchive(python, path, entries, signal) {
       diagnostic.trim() || termination || inputError?.message || status;
     throw new Error(`ZIP readback failed: ${reason}`);
   }
+  const archiveSha256 = output.trim();
+  if (!/^[a-f0-9]{64}$/u.test(archiveSha256))
+    throw new Error(
+      "Independent ZIP readback did not return an archive SHA-256",
+    );
+  return archiveSha256;
 }
 
 /** Read human-facing Git labels for a revision already selected by the build. */
@@ -159,10 +170,28 @@ export const createProjectArchive = async (repository, { signal } = {}) => {
     try {
       const byteCount = await writeArchive(file, stage, signal);
       signal?.throwIfAborted();
-      await verifyArchive(python, temporaryPath, stage.entries, signal);
+      const verifiedVersion = lstatSync(temporaryPath, { bigint: true });
+      if (
+        !verifiedVersion.isFile() ||
+        verifiedVersion.size !== BigInt(byteCount)
+      )
+        throw new Error("ZIP candidate is not a complete regular file");
+      const archiveSha256 = await verifyArchive(
+        python,
+        temporaryPath,
+        stage.entries,
+        signal,
+      );
       stage.assertCurrent();
       await waitForSignal();
       signal?.throwIfAborted();
+      if (
+        !sameFileVersion(
+          lstatSync(temporaryPath, { bigint: true }),
+          verifiedVersion,
+        )
+      )
+        throw new Error("ZIP candidate changed before publication");
       // Native replacement preserves the previous archive until the verified file is ready.
       renameSync(temporaryPath, outputPath);
       published = true;
@@ -172,6 +201,8 @@ export const createProjectArchive = async (repository, { signal } = {}) => {
         outputPath,
         sourceRevision: stage.sourceRevision,
         sourceInputSha256: stage.sourceInputSha256,
+        manifestSha256: stage.manifestSha256,
+        archiveSha256,
       };
     } finally {
       await file.close();
@@ -193,15 +224,27 @@ if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
   process.once("SIGTERM", interrupt);
 
   createProjectArchive(repository, { signal: cancellation.signal })
-    .then(({ archiveName, byteCount, sourceRevision, sourceInputSha256 }) => {
-      console.log(
-        `Archive created successfully: ${archiveName} (${byteCount} total bytes)`,
-      );
-      if (sourceInputSha256)
+    .then(
+      ({
+        archiveName,
+        byteCount,
+        sourceRevision,
+        sourceInputSha256,
+        manifestSha256,
+        archiveSha256,
+      }) => {
         console.log(
-          `Approved source measurement ${sourceInputSha256} based on ${sourceRevision}`,
+          `Archive created successfully: ${archiveName} (${byteCount} total bytes)`,
         );
-    })
+        if (sourceInputSha256)
+          console.log(
+            `Approved source measurement ${sourceInputSha256} based on ${sourceRevision}`,
+          );
+        else console.log(`Source revision ${sourceRevision}`);
+        console.log(`Production manifest SHA-256 ${manifestSha256}`);
+        console.log(`Archive SHA-256 ${archiveSha256}`);
+      },
+    )
     .catch((error) => {
       console.error("Error creating zip archive:", error.message);
       process.exitCode = 1;

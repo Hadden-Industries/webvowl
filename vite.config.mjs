@@ -293,6 +293,7 @@ export default defineConfig(({ mode }) => {
                 return generatedAssets.api.recordCopiedAsset(
                   `data/${name}`,
                   content,
+                  source,
                 );
               },
             },
@@ -303,10 +304,11 @@ export default defineConfig(({ mode }) => {
             rename: { stripBase: true },
             transform: {
               encoding: "buffer",
-              handler: (content) =>
+              handler: (content, source) =>
                 generatedAssets.api.recordCopiedAsset(
                   "licenses/open-sans/OFL.txt",
                   content,
+                  source,
                 ),
             },
           },
@@ -315,8 +317,12 @@ export default defineConfig(({ mode }) => {
             dest: ".",
             transform: {
               encoding: "buffer",
-              handler: (content) =>
-                generatedAssets.api.recordCopiedAsset("favicon.ico", content),
+              handler: (content, source) =>
+                generatedAssets.api.recordCopiedAsset(
+                  "favicon.ico",
+                  content,
+                  source,
+                ),
             },
           },
           {
@@ -324,8 +330,12 @@ export default defineConfig(({ mode }) => {
             dest: ".",
             transform: {
               encoding: "buffer",
-              handler: (content) =>
-                generatedAssets.api.recordCopiedAsset("favicon.svg", content),
+              handler: (content, source) =>
+                generatedAssets.api.recordCopiedAsset(
+                  "favicon.svg",
+                  content,
+                  source,
+                ),
             },
           },
           {
@@ -336,8 +346,12 @@ export default defineConfig(({ mode }) => {
             rename: { name: "license.txt" },
             transform: {
               encoding: "buffer",
-              handler: (content) =>
-                generatedAssets.api.recordCopiedAsset("license.txt", content),
+              handler: (content, source) =>
+                generatedAssets.api.recordCopiedAsset(
+                  "license.txt",
+                  content,
+                  source,
+                ),
             },
           },
         ],

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import stat
 import sys
 import zipfile
@@ -69,13 +70,32 @@ def verify_zip(path, entries):
         raise ValueError(f"Missing ZIP member {min(missing)!r}")
 
 
+def _archive_version(stream):
+    version = os.fstat(stream.fileno())
+    return (
+        version.st_dev,
+        version.st_ino,
+        version.st_size,
+        version.st_mtime_ns,
+        version.st_ctime_ns,
+    )
+
+
 def main():
-    """Verify a candidate supplied by the Node writer and report any refusal."""
+    """Verify the archive and emit the SHA-256 of its closed-file representation."""
     try:
-        verify_zip(Path(sys.argv[1]), json.load(sys.stdin))
+        entries = json.load(sys.stdin)
+        with Path(sys.argv[1]).open("rb") as archive:
+            before = _archive_version(archive)
+            verify_zip(archive, entries)
+            archive.seek(0)
+            digest = hashlib.file_digest(archive, "sha256").hexdigest()
+            if before != _archive_version(archive):
+                raise ValueError("ZIP candidate changed during independent readback")
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as error:
         print(error, file=sys.stderr)
         return 1
+    print(digest)
     return 0
 
 

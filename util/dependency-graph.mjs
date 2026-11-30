@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { spawnSync } from "node:child_process";
 import {
+  constants,
   existsSync,
   lstatSync,
   realpathSync,
@@ -112,32 +113,62 @@ export function readOwned(root, path, maximum = limits.fileBytes) {
   return readFileSync(target);
 }
 
-// Non-source assets can be large. Hash them in fixed storage instead of buffering them.
-export function hashOwned(root, path, buffer = Buffer.alloc(65536)) {
+function locateOwnedFile(root, path) {
   safePath(path);
   let target = root;
+  let version;
   for (const part of ["", ...path.split("/")]) {
     target = join(target, part);
-    if (lstatSync(target).isSymbolicLink())
-      throw new Error(`Linked input:${path}`);
+    version = lstatSync(target, { bigint: true });
+    if (version.isSymbolicLink()) throw new Error(`Linked input:${path}`);
   }
+  if (!version.isFile()) throw new Error(`Non-file input:${path}`);
   if (!isInside(realpathSync(root), realpathSync(target)))
     throw new Error(`Escaped input:${path}`);
-  const descriptor = openSync(target, "r");
+  return { target, version };
+}
+
+/** Compare file identity and observable version without relying on timestamp precision in Number. */
+export function sameFileVersion(left, right) {
+  return (
+    left.isFile() &&
+    right.isFile() &&
+    left.dev === right.dev &&
+    left.ino === right.ino &&
+    left.size === right.size &&
+    left.mtimeNs === right.mtimeNs &&
+    left.ctimeNs === right.ctimeNs
+  );
+}
+
+// Non-source assets can be large. Hash them in fixed storage instead of buffering them.
+export function hashOwned(root, path, buffer = Buffer.alloc(65536)) {
+  const { target, version } = locateOwnedFile(root, path);
+  // A leaf may change after lstat. Do not follow or block on its replacement.
+  const flags =
+    constants.O_RDONLY |
+    (constants.O_NOFOLLOW ?? 0) |
+    (constants.O_NONBLOCK ?? 0);
+  const descriptor = openSync(target, flags);
   try {
-    const before = fstatSync(descriptor);
-    if (!before.isFile()) throw new Error(`Non-file input:${path}`);
+    const changed = () => new Error(`Input changed during capture:${path}`);
+    const before = fstatSync(descriptor, { bigint: true });
+    if (!sameFileVersion(before, version)) throw changed();
     const hash = createHash("sha256");
-    let size;
-    while ((size = readSync(descriptor, buffer, 0, buffer.length, null)))
+    let size,
+      total = 0n;
+    while ((size = readSync(descriptor, buffer, 0, buffer.length, null))) {
+      total += BigInt(size);
+      if (total > before.size) throw changed();
       hash.update(buffer.subarray(0, size));
-    const after = fstatSync(descriptor);
+    }
+    const after = fstatSync(descriptor, { bigint: true });
     if (
-      before.size !== after.size ||
-      before.mtimeMs !== after.mtimeMs ||
-      before.ctimeMs !== after.ctimeMs
+      total !== before.size ||
+      !sameFileVersion(before, after) ||
+      !sameFileVersion(before, locateOwnedFile(root, path).version)
     )
-      throw new Error("Input changed during capture");
+      throw changed();
     return hash.digest("hex");
   } finally {
     closeSync(descriptor);
