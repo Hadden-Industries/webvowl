@@ -146,9 +146,10 @@ It checks the current S3 key set, object bytes and origin serving metadata befor
 The sibling uploader's assessed script and runtime files establish compatibility across unrelated sibling commits.
 
 For a release that delivers both a ZIP and the mirror, retain the original `deploy/.vite/webvowl-production-release.json` with the verified ZIP and its digest.
-Before deploying, compare the original receipt's `sourceRevision`, `sourceInputSha256` when present, and `manifestSha256` with the receipt for the deployment candidate.
+Compare the original receipt with the deployment candidate's receipt before deploying.
+Match the source identity (`sourceRevision` plus `sourceInputSha256` when present), compiler input digest (`compilerInputSha256`) and asset manifest digest (`manifestSha256`).
 If this requires a rebuild, qualify and compare it before invoking the direct wrapper.
-Retain the deployment output and match its reported source and manifest identities to those recorded for the ZIP.
+Retain the deployment output and match its reported source, compiler input and manifest identities to those recorded for the ZIP.
 
 ### Recover an interrupted deployment
 

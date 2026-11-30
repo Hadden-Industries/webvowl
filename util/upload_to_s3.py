@@ -151,6 +151,9 @@ def _verify_stage(parent, descriptor):
         raise ValueError("Release stage is outside its owned temporary directory")
     if not SHA256.fullmatch(descriptor.get("manifestSha256", "")):
         raise ValueError("Release stage has no valid manifest digest")
+    compiler_input = descriptor.get("compilerInputSha256")
+    if not isinstance(compiler_input, str) or not SHA256.fullmatch(compiler_input):
+        raise ValueError("Release stage has no valid compiler input digest")
     expected = {}
     for member in descriptor["entries"]:
         name, size, digest = member["name"], member["size"], member["sha256"]
@@ -429,7 +432,8 @@ def deploy(repository, *, run=subprocess.run):
         )
         print(
             f"Deploying {len(expected)} verified production files to {TARGET_URI}/ "
-            f"from source {source_identity} with manifest {descriptor['manifestSha256']}, "
+            f"from source {source_identity} with manifest {descriptor['manifestSha256']} "
+            f"and compiler input SHA-256 {descriptor['compilerInputSha256']}, "
             f"using assessed supplier revision {HELPER_REVISION} and snapshot SHA-256 [{supplier_identity}].",
             file=sys.stderr,
             flush=True,

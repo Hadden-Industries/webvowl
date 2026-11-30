@@ -27,6 +27,7 @@ REGION = "eu-west-1"
 PREFIX = "webvowl"
 ASSESSED_INPUTS = upload_to_s3.HELPER_INPUTS
 ASSESSED_REVISION = "68c8ca967ffa07709496e08cf6eefe40e890270f"
+FIXTURE_COMPILER_INPUT = "c" * 64
 FIXTURE_AUTHORITY = {
     "scripts/upload_to_s3.py": (
         b"import json\n"
@@ -155,6 +156,7 @@ class OfflineTransport:
                 "directory": str(self.stage),
                 "entries": entries,
                 "sourceRevision": "synthetic fixture",
+                "compilerInputSha256": FIXTURE_COMPILER_INPUT,
                 "manifestSha256": "f" * 64,
             },
         )
@@ -458,6 +460,41 @@ class DeploymentWrapperTests(unittest.TestCase):
                 upload_to_s3.deploy(checkout, run=run)
             run.assert_not_called()
 
+    def test_refuses_missing_or_malformed_compiler_identity_before_remote_calls(self):
+        checkout = self.checkout()
+        field = "compilerInputSha256"
+        for replacement in (
+            {},
+            {field: None},
+            {field: 42},
+            {field: "C" * 64},
+            {field: "c" * 63},
+            {field: FIXTURE_COMPILER_INPUT + "\n"},
+        ):
+            with self.subTest(replacement=replacement):
+                transport = OfflineTransport()
+
+                def run(
+                    command, replacement=replacement, transport=transport, **_options
+                ):
+                    if command[0] != "node":
+                        self.fail("The wrapper attempted a helper or AWS call")
+                    staged = transport.create_fixture_stage(command)
+                    descriptor = json.loads(staged.stdout)
+                    descriptor.pop(field)
+                    descriptor.update(replacement)
+                    return completed(command, descriptor)
+
+                with (
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaisesRegex(
+                        ValueError, "no valid compiler input digest"
+                    ),
+                ):
+                    upload_to_s3.deploy(checkout, run=run)
+                self.assertEqual(transport.operations, [])
+                self.assertFalse(transport.stage.exists())
+
     def test_launch_uses_the_same_reviewed_bytes_after_the_sibling_changes(self):
         checkout = self.checkout()
         sibling = checkout.parent / "amazon-aws"
@@ -495,6 +532,9 @@ class DeploymentWrapperTests(unittest.TestCase):
                 self.assertIn(expected_snapshot_evidence(reviewed), before_launch)
                 self.assertIn("from source commit synthetic fixture", before_launch)
                 self.assertIn(f"with manifest {'f' * 64}", before_launch)
+                self.assertIn(
+                    f"compiler input SHA-256 {FIXTURE_COMPILER_INPUT}", before_launch
+                )
                 self.assertNotIn(str(sibling), before_launch)
                 self.assertNotIn(str(capture), before_launch)
                 self.assertFalse(launched.is_relative_to(sibling))
@@ -817,6 +857,7 @@ class DeploymentWrapperTests(unittest.TestCase):
         self.assertNotIn("SUCCESS", output)
         evidence = expected_snapshot_evidence(FIXTURE_AUTHORITY)
         self.assertIn(evidence, errors)
+        self.assertIn(f"compiler input SHA-256 {FIXTURE_COMPILER_INPUT}", errors)
         self.assertIn("without a usable deployment outcome", errors)
         self.assertLess(
             errors.index(evidence), errors.index("without a usable deployment outcome")
@@ -832,6 +873,15 @@ class DeploymentWrapperTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         candidate = fixture.accepted_zip()
+        receipt = json.loads(
+            (fixture.deploy / release_fixtures.RELEASE_RECEIPT).read_bytes()
+        )
+        self.assertEqual(receipt["schemaVersion"], 5)
+        expected_release_evidence = (
+            f"from source commit {receipt['sourceRevision']}",
+            f"with manifest {receipt['manifestSha256']}",
+            f"compiler input SHA-256 {receipt['compilerInputSha256']}",
+        )
         self.fixture_helper(fixture.checkout, inputs, ASSESSED_INPUTS)
         with zipfile.ZipFile(candidate) as archive:
             payload = {
@@ -848,6 +898,8 @@ class DeploymentWrapperTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertNotIn("SUCCESS", output)
         self.assertIn("missing keys", errors)
+        for evidence in expected_release_evidence:
+            self.assertIn(evidence, errors)
         self.assertNotIn("delete-request", [name for name, _ in transport.operations])
         self.assertEqual(set(transport.objects) & OBSOLETE.keys(), OBSOLETE.keys())
 
@@ -878,9 +930,11 @@ class DeploymentWrapperTests(unittest.TestCase):
         )
 
         transport.partial_delete = False
-        status, output, _errors = self.deploy(fixture.checkout, transport)
+        status, output, errors = self.deploy(fixture.checkout, transport)
         self.assertEqual(status, 0)
         self.assertIn("SUCCESS: S3 mirror readback verified", output)
+        for evidence in expected_release_evidence:
+            self.assertIn(evidence, errors)
         self.assertIn(
             ("delete-request", ["webvowl/operator.txt"]), transport.operations
         )
