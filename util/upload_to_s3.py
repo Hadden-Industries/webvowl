@@ -1,47 +1,424 @@
-"""
-Python runner to upload compiled static web assets to AWS S3.
-"""
+"""Mirror a verified production build to the WebVOWL S3 prefix and read it back."""
 
+import argparse
+import hashlib
+import json
+import mimetypes
+import re
+import stat
 import subprocess
 import sys
+import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
+BUCKET = "haddenindustries-com-static-assets"
+REGION = "eu-west-1"
+PREFIX = "webvowl"
+TARGET_URI = f"s3://{BUCKET}/{PREFIX}"
+HELPER_REVISION = "68c8ca967ffa07709496e08cf6eefe40e890270f"
+REPOSITORY = Path(__file__).resolve().parents[1]
+STAGING_SCRIPT = Path(__file__).with_name("releaseStaging.mjs").resolve()
+SHA256 = re.compile(r"[a-f0-9]{64}")
 
-def main():
-    # Resolve script directory dynamically
-    script_dir = Path(__file__).resolve().parent
-    upload_script = (script_dir / "../../amazon-aws/scripts/upload_to_s3.py").resolve()
 
-    if not upload_script.is_file():
-        print(f"[ERROR] Helper script not found at '{upload_script}'", file=sys.stderr)
-        sys.exit(1)
+@dataclass(frozen=True, slots=True)
+class ReleaseMember:
+    """Path, byte count and SHA-256 from the shared release stage."""
 
-    local_dir = (script_dir / "../deploy/").resolve()
-    region = "eu-west-1"
-    bucket = "haddenindustries-com-static-assets"
-    prefix = "webvowl"
+    name: str
+    size: int
+    sha256: str
 
-    cmd = [
-        sys.executable,
-        str(upload_script),
-        str(local_dir),
-        "--region",
-        region,
-        "--bucket",
-        bucket,
-        "--prefix",
-        prefix,
-        "--invalidate-cloudfront",
-        "--delete",
-    ]
 
+def _capture(run, command):
+    return run(
+        command,
+        check=False,
+        capture_output=True,
+        encoding="utf-8",
+        stdin=subprocess.DEVNULL,
+    )
+
+
+def _output(run, command, operation):
+    result = _capture(run, command)
+    if result.returncode:
+        diagnostic = (result.stderr or "").strip()[:500]
+        raise RuntimeError(
+            f"{operation} exited {result.returncode}. {diagnostic}".strip()
+        )
+    return result.stdout
+
+
+def _select_helper(repository, run):
+    sibling = (repository.parent / "amazon-aws").resolve()
+    helper = sibling / "scripts/upload_to_s3.py"
+    if not helper.is_file():
+        raise FileNotFoundError(f"Helper script not found at '{helper}'")
+    if helper.resolve() != helper:
+        raise ValueError("The pinned S3 helper must be a regular checkout file")
+    command = ["git", "--no-optional-locks", "-C", str(sibling)]
+    revision = _output(run, [*command, "rev-parse", "HEAD"], "Read S3 helper revision")
+    if revision.strip() != HELPER_REVISION:
+        raise ValueError(f"Deployment requires amazon-aws at {HELPER_REVISION}")
+    _output(
+        run,
+        [
+            *command,
+            "diff",
+            "--quiet",
+            "--no-ext-diff",
+            "HEAD",
+            "--",
+            "scripts/upload_to_s3.py",
+            "scripts/_python_runtime.py",
+            ".python-version",
+        ],
+        "Verify pinned S3 helper files",
+    )
+    return helper
+
+
+def _sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _raise_walk_error(error):
+    raise error
+
+
+def _verify_stage(parent, descriptor):
+    """Verify the exact directory membership before granting delete authorization."""
+    directory = Path(descriptor["directory"])
+    if (
+        not directory.is_absolute()
+        or directory.resolve(strict=True) != directory
+        or directory.parent != parent.resolve(strict=True)
+        or directory.is_symlink()
+        or directory.is_junction()
+        or not directory.is_dir()
+    ):
+        raise ValueError("Release stage is outside its owned temporary directory")
+    if not SHA256.fullmatch(descriptor.get("manifestSha256", "")):
+        raise ValueError("Release stage has no valid manifest digest")
+    expected = {}
+    for member in descriptor["entries"]:
+        name, size, digest = member["name"], member["size"], member["sha256"]
+        if (
+            not isinstance(name, str)
+            or name in expected
+            or type(size) is not int
+            or size < 0
+            or not isinstance(digest, str)
+            or not SHA256.fullmatch(digest)
+        ):
+            raise ValueError("Invalid release stage inventory")
+        expected[name] = ReleaseMember(name, size, digest)
+    entry = expected.get("index.html")
+    if entry is None or entry.size == 0:
+        raise ValueError("Release stage requires a nonempty index.html")
+
+    observed = set()
+    for root, directories, files in directory.walk(on_error=_raise_walk_error):
+        for name in directories:
+            child = root / name
+            if child.is_symlink() or child.is_junction():
+                raise ValueError(
+                    f"Redirected release directory {child.relative_to(directory)}"
+                )
+        for name in files:
+            child = root / name
+            relative = child.relative_to(directory).as_posix()
+            current = child.lstat()
+            member = expected.get(relative)
+            if (
+                member is None
+                or not stat.S_ISREG(current.st_mode)
+                or current.st_size != member.size
+                or _sha256(child) != member.sha256
+            ):
+                raise ValueError(
+                    f"Unexpected or changed release stage member {relative!r}"
+                )
+            observed.add(relative)
+    missing = expected.keys() - observed
+    if missing:
+        raise ValueError(f"Missing release stage member {min(missing)!r}")
+    return directory, {f"{PREFIX}/{name}": member for name, member in expected.items()}
+
+
+def _aws_json(run, operation, *args):
+    return json.loads(
+        _output(
+            run,
+            [
+                "aws",
+                "s3api",
+                operation,
+                "--bucket",
+                BUCKET,
+                "--region",
+                REGION,
+                "--output",
+                "json",
+                "--no-cli-pager",
+                "--no-cli-auto-prompt",
+                *args,
+            ],
+            f"S3 {operation}",
+        )
+    )
+
+
+def _current_objects(run):
+    # AWS CLI's JSON mode applies the query after aggregating all service pages.
+    entries = _aws_json(
+        run, "list-objects-v2", "--prefix", f"{PREFIX}/", "--query", "Contents"
+    )
+    if entries is None:
+        return {}
+    if not isinstance(entries, list):
+        raise TypeError("S3 readback did not return a complete object inventory")
+    objects = {}
+    for obj in entries:
+        if not isinstance(obj, dict):
+            raise TypeError("S3 readback returned invalid object metadata")
+        key, size, etag = obj.get("Key"), obj.get("Size"), obj.get("ETag")
+        if (
+            not isinstance(key, str)
+            or not key.startswith(f"{PREFIX}/")
+            or key in objects
+            or type(size) is not int
+            or size < 0
+            or not isinstance(etag, str)
+            or not etag
+        ):
+            raise ValueError(
+                "S3 readback returned invalid, duplicate or out-of-prefix metadata"
+            )
+        objects[key] = obj
+    return objects
+
+
+def _keys_preview(keys):
+    if not keys:
+        return "none"
+    return f"{len(keys)} ({', '.join(repr(key) for key in sorted(keys)[:4])})"
+
+
+def _reconcile_failed_attempt(run, expected):
     try:
-        subprocess.run(cmd, check=True)
-    except subprocess.CalledProcessError as e:
-        sys.exit(e.returncode)
+        observed = _current_objects(run)
+        print(
+            "Partial deployment inventory "
+            f"has missing keys {_keys_preview(expected.keys() - observed.keys())} "
+            f"and remote-only keys {_keys_preview(observed.keys() - expected.keys())}.",
+            file=sys.stderr,
+        )
+    except (OSError, TypeError, ValueError, RuntimeError) as error:
+        print(f"Partial deployment inventory unavailable. {error}", file=sys.stderr)
 
-    print("SUCCESS: S3 upload completed successfully.")
+
+def _helper_metadata(result, expected):
+    metadata = {}
+    for transfer in result["transfers"]:
+        key = transfer["key"]
+        if (
+            key in metadata
+            or key not in expected
+            or transfer["action"] not in {"uploaded", "skipped"}
+        ):
+            raise ValueError("S3 helper reported an unexpected transfer")
+        headers = transfer["metadata"]
+        mime = headers["content_type"]
+        disposition = headers["content_disposition"]
+        if not isinstance(disposition, str) or not disposition.startswith("inline;"):
+            raise ValueError("S3 helper reported invalid content disposition")
+        if mime["source"] == "explicit" and isinstance(mime["value"], str):
+            types = {mime["value"].casefold()}
+            explicit = True
+        elif mime["source"] == "aws_cli_inference" and mime["value"] is None:
+            inferred, _ = mimetypes.guess_file_type(expected[key].name, strict=False)
+            types = (
+                {inferred.casefold()}
+                if inferred
+                else {"application/octet-stream", "binary/octet-stream"}
+            )
+            explicit = False
+        else:
+            raise ValueError("S3 helper reported an unknown content-type policy")
+        metadata[key] = types, explicit, disposition
+    if metadata.keys() != expected.keys():
+        raise ValueError("S3 helper did not account for every staged upload member")
+    return metadata
+
+
+def _verify_readback(run, work, expected, metadata):
+    observed = _current_objects(run)
+    if observed.keys() != expected.keys():
+        raise ValueError(
+            f"S3 mirror membership differs. Missing {_keys_preview(expected.keys() - observed.keys())}. "
+            f"Remote-only {_keys_preview(observed.keys() - expected.keys())}."
+        )
+
+    for key, member in expected.items():
+        obj = observed[key]
+        if obj["Size"] != member.size:
+            raise ValueError(f"S3 object size differs for {key!r}")
+        # Keep one response body at a time in an owned directory outside the upload source.
+        with tempfile.TemporaryDirectory(prefix="readback-", dir=work) as readback:
+            path = Path(readback) / "object"
+            headers = _aws_json(
+                run, "get-object", "--key", key, "--if-match", obj["ETag"], str(path)
+            )
+            if (
+                not isinstance(headers, dict)
+                or headers.get("ETag") != obj["ETag"]
+                or headers.get("ContentLength") != member.size
+                or path.stat().st_size != member.size
+                or _sha256(path) != member.sha256
+            ):
+                raise ValueError(f"S3 object bytes differ for {key!r}")
+        types, explicit, disposition = metadata[key]
+        content_type = str(headers.get("ContentType", "")).casefold()
+        if not explicit:
+            content_type = content_type.split(";", 1)[0].strip()
+        encoding = headers.get("ContentEncoding") or ""
+        if (
+            content_type not in types
+            or headers.get("ContentDisposition") != disposition
+            or not isinstance(encoding, str)
+            or encoding.casefold() not in {"", "identity"}
+            or headers.get("CacheControl")
+            or headers.get("WebsiteRedirectLocation")
+        ):
+            raise ValueError(f"S3 serving header drift for {key!r}")
+
+    if _current_objects(run) != observed:
+        raise ValueError("S3 mirror changed during readback")
+
+
+def _report_changes(result):
+    if not result:
+        return
+    uploaded = {
+        item["key"] for item in result["transfers"] if item["action"] == "uploaded"
+    }
+    deleted = {
+        item["key"] for item in result["deletions"] if item["action"] == "deleted"
+    }
+    print(
+        f"S3 helper acknowledged uploads {_keys_preview(uploaded)} "
+        f"and deletions {_keys_preview(deleted)}.",
+        file=sys.stderr,
+    )
+
+
+def deploy(repository, *, run=subprocess.run):
+    """Keep the verified stage alive through sync, invalidation and S3 readback."""
+    repository = Path(repository).resolve()
+    helper = _select_helper(repository, run)
+    with tempfile.TemporaryDirectory(prefix="webvowl-deploy-") as owned:
+        work = Path(owned)
+        descriptor = json.loads(
+            _output(
+                run,
+                [
+                    "node",
+                    str(STAGING_SCRIPT),
+                    "--stage-parent",
+                    str(work),
+                    "--repository",
+                    str(repository),
+                ],
+                "Verified production staging",
+            )
+        )
+        source, expected = _verify_stage(work, descriptor)
+        print(
+            f"Deploying {len(expected)} verified production files to {TARGET_URI}/ "
+            f"from source {descriptor.get('sourceRevision')} with manifest {descriptor['manifestSha256']}.",
+            file=sys.stderr,
+        )
+        command = [
+            sys.executable,
+            "-B",
+            str(helper),
+            str(source),
+            "--bucket",
+            BUCKET,
+            "--region",
+            REGION,
+            "--prefix",
+            PREFIX,
+            "--delete",
+            "--invalidate-cloudfront",
+            "--json",
+        ]
+        try:
+            result = run(
+                command,
+                check=False,
+                stdout=subprocess.PIPE,
+                encoding="utf-8",
+                stdin=subprocess.DEVNULL,
+            )
+        except KeyboardInterrupt:
+            _reconcile_failed_attempt(run, expected)
+            return 130
+
+        if result.returncode:
+            try:
+                report = json.loads(result.stdout)
+                _report_changes(report["result"])
+                if report["error"]["phase"] != "authentication":
+                    _reconcile_failed_attempt(run, expected)
+            except ValueError, KeyError, TypeError:
+                print(
+                    "The S3 helper exited without a usable deployment outcome.",
+                    file=sys.stderr,
+                )
+            return result.returncode
+
+        report = json.loads(result.stdout)
+        if (
+            report.get("schema_version") != 1
+            or report.get("status") != "success"
+            or report.get("dry_run") is not False
+            or report.get("destination")
+            != {"bucket": BUCKET, "prefix": PREFIX, "uri": TARGET_URI}
+        ):
+            raise ValueError(
+                "S3 helper did not report a completed deployment to the selected target"
+            )
+        completed = report["result"]
+        _report_changes(completed)
+        invalidation = completed["cloudfront"]
+        if invalidation["requested"] is not True or invalidation["status"] not in {
+            "completed",
+            "not_required",
+        }:
+            raise ValueError("Current-run CloudFront invalidation is unresolved")
+        metadata = _helper_metadata(completed, expected)
+        _verify_readback(run, work, expected, metadata)
+        print(
+            f"SUCCESS: S3 mirror readback verified {len(expected)} files. CloudFront {invalidation['status']} for this run."
+        )
+    return 0
+
+
+def main(argv=None):
+    """Deploy only to the configured WebVOWL target."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.parse_args(argv)
+    try:
+        return deploy(REPOSITORY)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
+        print(f"Deployment verification failed. {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
