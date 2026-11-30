@@ -136,16 +136,29 @@ Packaging stages the verified production files and independently checks the ZIP 
 
 ## Verify the WebVOWL mirror
 
-Run `npm run deploy` for an authorized WebVOWL release.
-The wrapper uses the verified production stage and mirrors it to `s3://haddenindustries-com-static-assets/webvowl/`, including deletion of remote-only keys in that prefix.
+For an authorized release that includes a new build, `npm run deploy` runs `predeploy`, which invokes `npm run build`, before the Python wrapper.
+Use a clean source commit or, for an intended working-tree rebuild, supply the exact approved `WEBVOWL_APPROVED_SOURCE_SHA256` to that command for its build step.
+Follow the [command-local approval pattern](../README.md#package-an-approved-working-tree).
+
+To deploy an already verified build with authorization, invoke [`util/upload_to_s3.py`](../util/upload_to_s3.py) directly with the prepared deployment Python interpreter.
+The wrapper checks the on-disk build against the current source inputs and stages its public files for the `s3://haddenindustries-com-static-assets/webvowl/` mirror, including deletion of remote-only keys in that prefix.
 It checks the current S3 key set, object bytes and origin serving metadata before reporting success.
 The sibling uploader's assessed script and runtime files establish compatibility across unrelated sibling commits.
 
-Retain the deployment output with the source identity, manifest digest and acknowledged changes.
+For a release that delivers both a ZIP and the mirror, retain the original `deploy/.vite/webvowl-production-release.json` with the verified ZIP and its digest.
+Before deploying, compare the original receipt's `sourceRevision`, `sourceInputSha256` when present, and `manifestSha256` with the receipt for the deployment candidate.
+If this requires a rebuild, qualify and compare it before invoking the direct wrapper.
+Retain the deployment output and match its reported source and manifest identities to those recorded for the ZIP.
+
+### Recover an interrupted deployment
+
+When the helper supplies a usable outcome, the wrapper reports the acknowledgment counts and shows up to four uploaded keys and four deleted keys.
 The CloudFront outcome covers changes observed in that invocation.
 A retry can see successfully changed S3 keys as current and leave viewer cache entries from an earlier interrupted invalidation in place.
-Use the earlier acknowledged keys to identify the viewer paths for an authorized invalidation, or qualify an authorized forward fix when the earlier effects are uncertain.
-Verify public viewer responses as part of release acceptance.
+Use paths with complete acknowledgment evidence for a separately authorized viewer invalidation.
+When complete prior effects are unavailable, record viewer convergence as unverified.
+Read back the actual target membership, bytes and serving headers, then use the [authorized recovery or forward-fix procedure](plans/2026-11-29-webvowl-defensive-audit-remediation-implementation-plan.md#integration-proof-and-release).
+Verify public viewer responses separately before accepting the release.
 
 ## Read the CodeQL result
 
