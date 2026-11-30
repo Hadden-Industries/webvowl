@@ -137,7 +137,7 @@ const BaseNode = (function () {
         .attr("x", -0.5 * (that.textWidth() - 2))
         .attr("y", -12)
         .attr("height", 30)
-        .attr("class", "foreignelements")
+        .attr("class", "foreignelements hidden-in-export")
         .on("dragstart", function (event) {
           return false;
         }) // remove drag operations of text element)

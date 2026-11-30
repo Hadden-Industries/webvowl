@@ -938,7 +938,7 @@ const BaseProperty = (function () {
         .attr("x", -0.5 * that.textWidth())
         .attr("y", -13)
         .attr("height", 25)
-        .attr("class", "foreignelements")
+        .attr("class", "foreignelements hidden-in-export")
         .on("dragstart", function (event) {
           return false;
         }) // remove drag operations of text element)

@@ -28,8 +28,10 @@ afterEach(() => {
 
 function createLabelContainer() {
   const inputs = [];
+  const widgets = [];
   function selection() {
     const handlers = new Map();
+    const attributes = new Map();
     const node = {
       value: "",
       focus() {},
@@ -44,12 +46,16 @@ function createLabelContainer() {
         const child = selection();
         if (name === "xhtml:input") {
           inputs.push(child);
+        } else if (name === "foreignObject") {
+          widgets.push(child);
         }
         return child;
       },
-      attr() {
+      attr(name, value) {
+        attributes.set(name, value);
         return selected;
       },
+      getAttribute: (name) => attributes.get(name),
       classed() {
         return selected;
       },
@@ -75,11 +81,11 @@ function createLabelContainer() {
     };
     return selected;
   }
-  return { container: selection(), inputs };
+  return { container: selection(), inputs, widgets };
 }
 
 test.each(["node", "property"])(
-  "native %s label submission requests a document edit without mutating ontology facts",
+  "native %s editor excludes its widget from exports and delegates label submission",
   (kind) => {
     const request = jest.fn();
     const graph = {
@@ -111,7 +117,7 @@ test.each(["node", "property"])(
       .baseIri("https://example.test/");
     element.textWidth = () => 100;
     element.redrawLabelText = jest.fn();
-    const { container, inputs } = createLabelContainer();
+    const { container, inputs, widgets } = createLabelContainer();
     if (kind === "node") {
       element.nodeElement(container);
     } else {
@@ -120,6 +126,10 @@ test.each(["node", "property"])(
       element.range({ frozen() {}, locked() {} });
     }
     element.raiseDoubleClickEdit(false);
+    expect(widgets).toHaveLength(1);
+    expect(widgets[0].getAttribute("class").split(" ")).toEqual(
+      expect.arrayContaining(["foreignelements", "hidden-in-export"]),
+    );
     expect(inputs).toHaveLength(1);
     expect(inputs[0].node().value).toBe("Original");
     inputs[0].enterText("Submitted");
