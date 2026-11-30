@@ -45,9 +45,8 @@ Failures, cancellations, and unexpected skips fail the gate.
 | Preview formatting for one path     | `npm exec -- markdown-quality format --dry-run --root . -- README.md` |
 | Write formatting for one path       | `npm run format:docs -- -- README.md`                                 |
 
-The root manifest requires Markdown Quality `>=3.0.4`.
-The lockfile resolves 3.0.4 and its matching optional native packages.
-ESLint, ESLint Markdown, and their transitive dependencies resolve through the same lockfile.
+The [root manifest](../package.json) declares the Markdown Quality minimum.
+The [npm lockfile](../package-lock.json) selects the exact version and matching optional native packages, together with ESLint, ESLint Markdown, and their transitive dependencies.
 The Linux job installs the root lock with `npm ci --include=dev --ignore-scripts`, runs `check:docs`, then runs `test:markdown`.
 The scope probe checks that maintained paths are selected and tracked preserved records are explicitly excluded.
 
@@ -89,7 +88,7 @@ This job runs even when CI reuses a verified PR receipt.
 
 ### Inspect policy and repair eligible files
 
-The root lock selects JSON Quality 1.0.0 and its matching native package.
+The [npm lockfile](../package-lock.json) selects the JSON Quality version and its matching native package for each CI platform.
 The [schema-4 policy](../.json-quality.json) uses `allowSourceRewrites` for write protection, `excludeUntrackedSources` for external installations and named local state, and `nfcExemptStringValues` for exact string exemptions.
 Tracked files remain in scope, including `.mcp.json`.
 Owned generated files are checked when present.
@@ -118,7 +117,7 @@ Ordered scalar tuples, exact byte contracts, and digest preimages require an att
 
 The Ubuntu and Windows jobs use the SHA-pinned `actions/setup-python` v7.1.0 action with [.python-version](../.python-version).
 Each job creates `.venv`, installs the [hash-locked requirements](../requirements.lock.txt), and runs `npm run check:python`.
-The lock selects Ruff 0.17.4, Click 8.5.1, and pip 26.3.
+Read that lock for the selected Ruff, Click, and pip versions.
 The check runs Ruff formatting and lint checks, then the Python setup tests.
 
 ## Reuse evidence after merge
@@ -130,6 +129,24 @@ With verified reuse, the application, Python, Markdown, and JSON jobs skip execu
 The required gate checks the retained evidence and expected skips.
 Missing, invalid, or expired evidence triggers fresh checks.
 
+The reuse result records the originating PR run and attempt, tested commit, receipt artifact ID, and GitHub-reported receipt artifact digest.
+That digest identifies the retained CI evidence artifact.
+The [release ZIP](../README.md#create-a-production-zip) has its own verification.
+Packaging stages the verified production files and independently checks the ZIP member paths and decompressed bytes before publishing the archive locally.
+
+## Verify the WebVOWL mirror
+
+Run `npm run deploy` for an authorized WebVOWL release.
+The wrapper uses the verified production stage and mirrors it to `s3://haddenindustries-com-static-assets/webvowl/`, including deletion of remote-only keys in that prefix.
+It checks the current S3 key set, object bytes and origin serving metadata before reporting success.
+The sibling uploader's assessed script and runtime files establish compatibility across unrelated sibling commits.
+
+Retain the deployment output with the source identity, manifest digest and acknowledged changes.
+The CloudFront outcome covers changes observed in that invocation.
+A retry can see successfully changed S3 keys as current and leave viewer cache entries from an earlier interrupted invalidation in place.
+Use the earlier acknowledged keys to identify the viewer paths for an authorized invalidation, or qualify an authorized forward fix when the earlier effects are uncertain.
+Verify public viewer responses as part of release acceptance.
+
 ## Read the CodeQL result
 
 [The CodeQL workflow](../.github/workflows/codeql.yml) pins both initialization and analysis to v4.39.3.
@@ -139,3 +156,10 @@ The required `CodeQL gate` accepts a documentation-only skip.
 For analysis runs, it requires successful jobs and waits for uploaded results to finish processing.
 On pull requests it also checks the external security verdict for the current head commit.
 Missing results, blocking alerts, failed analyses, and API errors fail the gate.
+
+## Locate historical source and hosted controls
+
+The [archived VOWL 2 specification](owlapi-js/conformance/upstream/vowl-2/index.html) and [legacy Travis configuration](../.travis.yml) are retained in the source tree.
+The public release payload comes from the verified production build inputs, whose asset rules are in the [Vite configuration](../vite.config.mjs).
+Check hosting, Travis activation, branch protection, credentials, and current security results through the accounts and runs that own them.
+Dated [CodeQL evidence](evaluations/2026-09-11-security-baseline.md) applies to the revision and setup recorded there.
