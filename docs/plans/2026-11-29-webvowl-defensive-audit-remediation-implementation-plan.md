@@ -2,6 +2,8 @@
 
 **Status — planning complete and intent confirmed by the owner, 29 November 2026.** A reader can tell which ontology identifiers leave the browser, a WebMCP caller gets the documented operation, and ZIP and S3 deliver the same verified production files. The owner settled release membership and remote deletion. Only verified production-build payload files may ship. During an authorized deployment the configured S3 `webvowl/` prefix is an exclusive mirror of that payload. Every remote-only key in the prefix is eligible for deletion, including objects of unknown ownership.
 
+The [30 November release source and supplier custody amendment](2026-11-30-webvowl-release-source-and-supplier-custody-amendment.md) governs the subsequent fixes for the sealed release findings.
+
 ## Baseline and scope
 
 The target is `Hadden-Industries/webvowl` at `785d6c6301e8df4303dbf57f7492e5df06f6705b` on `fix/ci`. The private Cloudflare deep-audit run used skill revision `c1c8a8c1471069fb0e188eeaff69b8e8db6564a8`. Its supplementary source review maps 77 boundaries to 61 directly relevant assertions, 12 adjacent checks and four source-only entries. No target tests ran in that review. The two pinned validators refused to open JSON under Windows Node. All 183 formal units are deferred and zero candidates have a verdict. This plan addresses observed contract discrepancies, identified hardening work and missing proof. Subsequent formal findings would enter through an explicit plan amendment.
