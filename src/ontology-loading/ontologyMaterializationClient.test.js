@@ -113,6 +113,42 @@ test("static hit verifies the complete chain, exact bytes and origin parser cont
   }
 });
 
+test("a self-consistent request variant must also match the pinned loader policy", async () => {
+  const resolution = example("A-resolution");
+  const { resolutionIdentity: originalIdentity, ...projection } = resolution;
+  const digest = (domain, value) =>
+    createHash("sha256")
+      .update(`hadden-ontology-cache/${domain}/v1\n${canonicalize(value)}`)
+      .digest("hex");
+  projection.requestVariant.accept = "application/rdf+xml";
+  projection.requestVariantFingerprint = digest(
+    "request-variant",
+    projection.requestVariant,
+  );
+  const resolutionIdentity = digest("resolution", projection);
+  const substituted = { ...projection, resolutionIdentity };
+  expect(resolutionIdentity).not.toBe(originalIdentity);
+  expect(validateOntologyCacheRecord("resolution", substituted)).toEqual(
+    substituted,
+  );
+
+  const { client, fetchImpl } = harness({
+    mutate(records, { currentBinding }) {
+      records.delete(currentBinding.resolutionIri);
+      currentBinding.resolutionIdentity = resolutionIdentity;
+      currentBinding.resolutionIri = `${origin}/ontology/cache/resolutions/sha256/${resolutionIdentity}.json`;
+      records.set(currentBinding.resolutionIri, substituted);
+    },
+  });
+  await expect(client.lookup(source)).rejects.toHaveProperty(
+    "code",
+    "CACHE_PROTOCOL_INVALID",
+  );
+  const requested = fetchImpl.mock.calls.map(([url]) => url);
+  expect(requested).toContain(resolution.loaderPolicyIri);
+  expect(requested).not.toContain(resolution.artifactIri);
+});
+
 test("retained binding selection verifies immutable bytes and cannot be supplied by a caller clone", async () => {
   const h = harness();
   const acquisition = createCachedOntologySourceAcquisition({

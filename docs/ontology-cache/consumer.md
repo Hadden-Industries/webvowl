@@ -1,20 +1,18 @@
 # Ontology cache consumer
 
-The ontology cache is **disabled by default**.
-WebVOWL loads root ontologies, imports and local files through the ordinary document session.
-It can export the original source without a cache provider.
+The shipped WebVOWL application enables the Hadden Industries ontology cache for remote OWL sources.
+WebVOWL's loader and worker also open local files and browser-readable URLs and retain the admitted bytes for original-source export.
 
-- **Inspecting an open graph?**
-  See [source checks and updates](#source-checks-and-updates) for the meaning of a check date or update offer.
-  These controls appear only when caching is enabled.
-- **Integrating a provider?**
-  Start with [explicit composition](#explicit-composition), then check [acquisition and admission](#acquisition-and-admission).
-  A disabled deployment makes no cache requests and starts no refresh timers.
+- **Operating a deployment?**
+  See [explicit composition](#explicit-composition) for the configured provider and the direct-only option.
+- **Opening an ontology?**
+  See [requests and privacy](#requests-and-privacy) for the data WebVOWL may send and [source checks and updates](#source-checks-and-updates) for the controls in **Ontology overview**.
 
 ## Provider contract
 
-The immutable provider authority is [amazon-aws commit 646e018d](https://github.com/Hadden-Industries/amazon-aws/tree/646e018dbe440735284990e08ca629e1d8bd2c43/validated-ontology-cache/contracts), bundle `1.0.0-draft.2`, digest `871239081809f846d8c0b3ef12f0f0e82cdc3681958e7024c5c57fed87babd75`.
-The draft label is retained from the published contract; it is not a deployed service version.
+The [acquired manifest](../../src/ontology-loading/contracts/contract-manifest.v1.json) pins bundle `1.0.0-draft.7`, digest `0ae9ca9bdd2c3f115bbb50d28f8bf77522fc7282f61531b1d2dea53e4a2f1671`, from [amazon-aws commit 53cf1785](https://github.com/Hadden-Industries/amazon-aws/tree/53cf178599e3bf1fd6f992e576231433488e0b28/validated-ontology-cache/contracts).
+Its status `DRAFT_UNPUBLISHED` describes the pinned contract bundle.
+Confirm the deployed service version and policy with the operator.
 
 The acquired schemas, protocol examples and identity vectors in `src/ontology-loading/contracts/` are provider-owned data.
 Their exact bytes and deliberate Unicode spelling use the JSON quality tool's preserved-byte producer contract; structural and safety checks remain active.
@@ -34,18 +32,46 @@ The focused contract test checks bundle/file integrity, provider fixtures and de
 ## Explicit composition
 
 `createCanonicalWebVowlApplication({ ontologyLoadingConfiguration })` is the deployment-owned injection point.
-Its default is the frozen `ONTOLOGY_CACHE_CONFIGURATION` with `enabled: false`.
-Endpoint discovery never enables it.
-There is no URL-query or user-input endpoint override.
+The [shipped composition](../../src/ontology-loading/ontologyLoadingConfiguration.js) sets `enabled: true`, uses the HTTPS Hadden Industries service and its curated OASIS catalog, and pins the approved loader-policy fingerprints.
+The operator selects the endpoint at composition time.
 
-An enabled test/approved deployment supplies `enabled: true`, one HTTPS `serviceOrigin`, and exact `approvedPolicyFingerprints`. An optional `catalogIri` selects the curated OASIS catalog; no dynamic archive is enumerated. An empty policy list admits no cached evidence. Approval of a policy fingerprint requires the exact provider/package/runtime and loader-policy qualification in the plan.
+An enabled composition supplies `enabled: true`, one HTTPS `serviceOrigin`, and exact `approvedPolicyFingerprints`.
+An optional `catalogIri` selects the curated OASIS catalog.
+An empty policy list admits no cached evidence.
+Approval of a policy fingerprint requires the exact provider, package, runtime and loader-policy qualification in the plan.
 
 Fixture fingerprints are synthetic and must never be enabled in production.
 `deadlineMs` may shorten the finite 60-second acquisition allowance.
 
+For an approved direct-only deployment or rollback, pass `ontologyLoadingConfiguration: { enabled: false }` at composition time.
+Remote roots and imports then use ordinary direct acquisition, subject to browser CORS.
+This mode makes no catalog, cache lookup, materialization or source-check requests and starts no refresh work.
 Configuration, CSP, endpoint and production activation changes retain their normal approval gates.
-A production activation requires the actual provider/CDN/browser matrix and a tested compatible rollback pair.
-Returning to the default disabled composition restores direct-only acquisition and its ordinary browser CORS limitations.
+
+## Requests and privacy
+
+| Request            | Data the browser sends                                                                                                                                                |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cache discovery    | A catalog GET, when configured, and a pointer lookup keyed by the SHA-256 digest of the exact logical source IRI.                                                     |
+| Direct acquisition | An HTTP(S) request to the source URL with browser credentials omitted. The fragment remains part of the logical identity and is omitted from the HTTP request target. |
+| Materialization    | A provider POST containing the exact requested source URL, including any query and fragment, after a qualifying unreadable direct attempt.                            |
+| Saved-source check | A provider POST containing the exact source URL and mode, either `if-due` or `check-now`.                                                                             |
+
+The cache sends browser requests without credentials.
+Use public source addresses free of credentials, access tokens or private query values.
+The provider's [eligible public-source policy](../plans/validated-ontology-materialization-cache-implementation-plan.md) allows eligible HTTP(S) sources that pass retrieval, parsing and publication controls to be archived with their source provenance.
+The browser can report the bound source and saved-copy evidence it receives.
+Actual provider and CDN logging, retention and publication depend on the deployment and require operator confirmation.
+
+The materialization protocol uses an HTTP 303 to retrieve the saved artifact with a bodyless GET.
+Fetch follows redirects, and other redirect responses can preserve the request method and body.
+Recipient restrictions on the deployed endpoint and its routing require provider confirmation.
+[Fetch redirect semantics](https://fetch.spec.whatwg.org/#http-redirect-fetch)
+
+Local OWL file bytes stay in the browser.
+If the file declares a remote import permitted by the resolver, WebVOWL acquires it as a separate source.
+A materialization or saved-source check can therefore include the child's URL.
+Remote canonical VOWL JSON uses direct acquisition.
 
 ## Acquisition and admission
 
@@ -59,8 +85,6 @@ With the cache enabled, WebVOWL tries these sources in order for a load:
 
 A fresh open gets a new context.
 Within a load, WebVOWL reuses its catalog, bytes and policy evidence.
-Canonical and legacy JSON downloads stay outside materialization, though their ontology imports can use this process.
-
 Only a browser network/CORS failure reported by the direct resolver's native `MissingImportError` with a `TypeError` cause permits materialization. Readable HTTP failures, cancellation, parser/profile failures and resource/host limits do not.
 Pending work follows only its bounded, source-specific status location and Retry-After; status observation never resubmits work.
 
@@ -76,11 +100,13 @@ Catalogs enforce the restricted OASIS namespace/elements, same-origin paths, dup
 
 ## Source checks and updates
 
-An archived graph shows acquisition and successful-check dates.
-A due pointer may initiate one background `if-due` observation after admission; fresh entries create no source-check work.
-“Check source” requests the same bounded `check-now` operation.
-There is no origin scheduler.
-Closing/replacing a document cancels its observation, not a shared backend attempt.
+Open **Ontology overview** to see which source copies were saved, when they were acquired and the last successful check.
+A due pointer may initiate one background `if-due` check after admission.
+Fresh entries create no source-check work.
+Choose **Check saved sources for updates** to request a `check-now` operation.
+For a single saved source, the button names that source.
+Closing or replacing the document cancels this page's observation.
+The provider can complete shared work independently.
 
 | Source-check result                                 | What happens to the open graph                                         |
 | --------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -88,7 +114,7 @@ Closing/replacing a document cancels its observation, not a shared backend attem
 | HTTP 304 or only the qualification evidence changes | Check information is refreshed. The graph stays open.                  |
 | The check fails                                     | The graph and the previous successful-check date are preserved.        |
 
-Applying an offer first confirms the exact candidate through the uncached source-status endpoint, then seeds ordinary root/import readmission with those verified bytes and bindings.
+Choose **Reload with updated sources** to confirm the exact candidate through the uncached source-status endpoint and reopen the model with the verified root and import bindings.
 Stale discovery cannot replace that explicit selection.
 Superseded, withdrawn or unconfirmed candidates preserve the current graph.
 
@@ -98,27 +124,27 @@ Original-source exports remain tied to the bytes actually admitted; semantic exp
 
 ## Verification
 
-This delivery implements the consumer checkpoint of cache SLICE-005 and its offline SLICE-001/004/006 contracts.
-It does not implement or qualify the AWS provider, deploy infrastructure, publish seeds, activate production caching or establish source republication rights.
-Those acceptance gates remain in the [implementation plan](../plans/validated-ontology-materialization-cache-implementation-plan.md).
-
 `npm run check` includes the consumer's protocol/identity/schema, catalog, acquisition, refresh, controller, worker and diagnostic regressions.
-The exact-source metadata fixtures are synthetic provider examples, not server parser or AWS evidence.
+The exact-source metadata fixtures are synthetic provider examples.
 
-The controlled browser check uses an already installed Playwright runtime and its browsers.
-It creates and removes its own short-lived HTTPS fixture key/certificate. The browser context trusts that test certificate while retaining real cross-origin Fetch/CORS behavior:
+The controlled browser check uses an installed Playwright runtime, its browsers and a loopback development server.
+It intercepts requests before navigation and rejects external network connections using a loopback proxy.
+The synthetic provider uses a short-lived HTTPS key and certificate and preserves native cross-origin Fetch and CORS behavior.
 
 ```powershell
 node util/qualify-ontology-cache-browser.mjs C:\path\to\playwright\index.mjs chromium http://127.0.0.1:5178/ C:\outside\repo\evidence C:\path\to\openssl.exe
 ```
 
 Repeat for `firefox` and `webkit`.
-It checks the default-disabled production composition, cold root/relative import materialization through native preflight/303, real-worker admission, warm reads, refresh notice and explicit application despite stale static discovery.
-It is consumer qualification against controlled external protocol boundaries, not real-provider, CloudFront, source-rights, capacity or live activation acceptance.
+The receipt identifies packaged FOAF startup, the shipped application composition with intercepted traffic, the explicit direct-only composition and the isolated synthetic HTTPS protocol.
+The synthetic protocol uses native CORS preflight and HTTP 303 and exercises worker admission, warm reads, refresh polling and explicit application despite stale discovery.
+Live provider, CloudFront, source rights, capacity and deployment acceptance require their own evidence.
 
-The separate `util/qualify-production-ontology-worker.mjs` check serves the current `deploy/` output, rejects production startup errors or disabled cache traffic, and exercises the built worker with exact root/import bytes and parser contexts in all three engines.
+The separate `util/qualify-production-ontology-worker.mjs` check serves the current `deploy/` output, checks packaged startup, and exercises the built worker with exact root/import bytes and parser contexts using a supplied resolver in all three engines.
 
-Run it after building, supplying the installed Playwright module, development-server URL and an external evidence directory; an optional fourth argument selects an installed Firefox executable.
+Run it after building, supplying the installed Playwright module, loopback development-server URL and an external evidence directory.
+An optional fourth argument selects an installed Firefox executable, and a fifth argument selects the production directory to serve.
 This retains the production chunk-ordering regression check alongside the consumer protocol harness.
 
-The self-signed protocol fixture records observed HTTP 304 responses separately; actual deployed CDN/browser cache and 304 qualification remains an activation gate.
+The self-signed fixture records observed HTTP 304 responses separately.
+Verify the deployed CDN/browser cache and its HTTP 304 behavior in the deployment environment.
