@@ -15,6 +15,7 @@ from verify_release_zip import verify_zip
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 MANIFEST = ".vite/webvowl-generated-assets.json"
+RELEASE_RECEIPT = ".vite/webvowl-production-release.json"
 
 # This synthetic production fixture declares every expected byte independently of the manifest.
 PUBLIC_PAYLOAD = {
@@ -481,9 +482,38 @@ class ReleaseZipTests(unittest.TestCase):
             )
             prior = archive.read_bytes()
 
+    def test_clean_and_measured_build_receipts_use_native_json_presentation(self):
+        receipt = self.deploy / RELEASE_RECEIPT
+        for measured in [False, True]:
+            with self.subTest(measured=measured):
+                if measured:
+                    (self.checkout / "inputs/assets/theme.css").write_bytes(
+                        b"/* approved changed source */\n"
+                    )
+                    self.env["WEBVOWL_APPROVED_SOURCE_SHA256"] = self.measure_source()[
+                        "sourceInputSha256"
+                    ]
+                self.build()
+                actual = receipt.read_bytes()
+                self.assertEqual("sourceInputSha256" in json.loads(actual), measured)
+                formatted = self.node(
+                    "--input-type=module",
+                    "--eval",
+                    """
+import { readFileSync } from "node:fs";
+import { formatJsonSource } from "@hadden-industries/json-quality";
+const source = readFileSync(process.argv[1], "utf8");
+process.stdout.write(await formatJsonSource(source));
+""",
+                    "--",
+                    str(receipt),
+                )
+                self.assertEqual(formatted.returncode, 0, formatted.stderr)
+                self.assertEqual(actual, formatted.stdout.encode("utf-8"))
+
     def test_older_build_receipts_keep_ownership_and_require_a_new_build(self):
         archive = self.accepted_zip()
-        receipt = self.deploy / ".vite/webvowl-production-release.json"
+        receipt = self.deploy / RELEASE_RECEIPT
         for old_schema in [1, 2]:
             if old_schema == 2:
                 self.env["WEBVOWL_APPROVED_SOURCE_SHA256"] = self.measure_source()[

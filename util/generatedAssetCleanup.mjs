@@ -738,14 +738,18 @@ export function createGeneratedAssetCleanupPlugin({
           writeBuildControl(
             outputDirectory,
             productionReleaseName,
-            JSON.stringify({
-              schemaVersion: 3,
-              mode: configuration.mode,
-              buildAttempt,
-              sourceRevision,
-              sourceInputSha256,
-              manifestSha256: sha256(manifestBytes),
-            }) + "\n",
+            JSON.stringify(
+              {
+                schemaVersion: 3,
+                mode: configuration.mode,
+                buildAttempt,
+                sourceRevision,
+                sourceInputSha256,
+                manifestSha256: sha256(manifestBytes),
+              },
+              null,
+              2,
+            ) + "\n",
           );
         }
       },
