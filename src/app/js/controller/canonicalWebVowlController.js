@@ -932,8 +932,11 @@ export function createCanonicalWebVowlController({
       const initial = createInitialVisualizationRequest(
         initialVisualization ?? {},
       );
-      const ticket = lifecycle.prepare("loadOntology", { signal });
+      lifecycle.check("loadOntology");
+      signal?.throwIfAborted();
       const retained = snapshotLoadSource(source);
+      // Snapshotting can run embedding accessors that cancel or dispose.
+      const ticket = lifecycle.prepare("loadOntology", { signal });
       cacheObservation?.dispose();
       cacheObservation = undefined;
       countAdjustment.cancel();
