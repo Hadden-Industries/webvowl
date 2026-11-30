@@ -26,6 +26,7 @@ BUCKET = "haddenindustries-com-static-assets"
 REGION = "eu-west-1"
 PREFIX = "webvowl"
 ASSESSED_INPUTS = upload_to_s3.HELPER_INPUTS
+ASSESSED_REVISION = "68c8ca967ffa07709496e08cf6eefe40e890270f"
 FIXTURE_AUTHORITY = {
     "scripts/upload_to_s3.py": (
         b"import json\n"
@@ -52,6 +53,13 @@ def completed(command, data, returncode=0):
     return subprocess.CompletedProcess(
         command, returncode, stdout=json.dumps(data), stderr=""
     )
+
+
+def expected_snapshot_evidence(inputs):
+    digests = ", ".join(
+        f"{name}={hashlib.sha256(inputs[name]).hexdigest()}" for name in sorted(inputs)
+    )
+    return f"assessed supplier revision {ASSESSED_REVISION} and snapshot SHA-256 [{digests}]"
 
 
 class OfflineTransport:
@@ -466,6 +474,7 @@ class DeploymentWrapperTests(unittest.TestCase):
         )
         transport = OfflineTransport()
         captures = []
+        evidence = io.StringIO()
 
         def run(command, **options):
             if command[0] == "node":
@@ -482,6 +491,12 @@ class DeploymentWrapperTests(unittest.TestCase):
                 launched = Path(command[2])
                 stage = Path(command[3])
                 capture = launched.parents[1]
+                before_launch = evidence.getvalue()
+                self.assertIn(expected_snapshot_evidence(reviewed), before_launch)
+                self.assertIn("from source commit synthetic fixture", before_launch)
+                self.assertIn(f"with manifest {'f' * 64}", before_launch)
+                self.assertNotIn(str(sibling), before_launch)
+                self.assertNotIn(str(capture), before_launch)
                 self.assertFalse(launched.is_relative_to(sibling))
                 self.assertFalse(launched.is_relative_to(stage))
                 self.assertEqual(
@@ -513,7 +528,7 @@ class DeploymentWrapperTests(unittest.TestCase):
                 os.environ, {"PYTHONSAFEPATH": "1", "PYTHONPATH": str(operator)}
             ),
             contextlib.redirect_stdout(io.StringIO()),
-            contextlib.redirect_stderr(io.StringIO()),
+            contextlib.redirect_stderr(evidence),
         ):
             self.assertEqual(upload_to_s3.deploy(checkout, run=run), 0)
         self.assertEqual(len(captures), 1)
@@ -665,15 +680,18 @@ class DeploymentWrapperTests(unittest.TestCase):
         self.assertNotEqual(git("rev-parse", "HEAD"), assessed)
         with upload_to_s3._select_helper(checkout) as helper:
             self.assertEqual(
-                helper.read_bytes(), FIXTURE_AUTHORITY["scripts/upload_to_s3.py"]
+                helper.entry_point.read_bytes(),
+                FIXTURE_AUTHORITY["scripts/upload_to_s3.py"],
             )
-            self.assertFalse((helper.parents[1] / "unrelated.txt").exists())
+            self.assertFalse((helper.entry_point.parents[1] / "unrelated.txt").exists())
 
         runtime = sibling / "scripts/_python_runtime.py"
         crlf = FIXTURE_AUTHORITY["scripts/_python_runtime.py"].replace(b"\n", b"\r\n")
         runtime.write_bytes(crlf)
         with upload_to_s3._select_helper(checkout) as helper:
-            self.assertEqual(helper.with_name(runtime.name).read_bytes(), crlf)
+            self.assertEqual(
+                helper.entry_point.with_name(runtime.name).read_bytes(), crlf
+            )
         runtime.write_bytes(b"# changed runtime authority\n")
         with (
             self.assertRaisesRegex(ValueError, "runtime.py differs from assessed"),
@@ -797,7 +815,12 @@ class DeploymentWrapperTests(unittest.TestCase):
         status, output, errors = self.deploy(checkout, interrupted)
         self.assertEqual(status, 27)
         self.assertNotIn("SUCCESS", output)
+        evidence = expected_snapshot_evidence(FIXTURE_AUTHORITY)
+        self.assertIn(evidence, errors)
         self.assertIn("without a usable deployment outcome", errors)
+        self.assertLess(
+            errors.index(evidence), errors.index("without a usable deployment outcome")
+        )
         self.assertIn("remote-only keys 1 ('webvowl/operator.txt')", errors)
         self.assertIn(("readback", "list-objects-v2"), interrupted.operations)
         self.assertNotIn("webvowl/old.js", interrupted.objects)
@@ -886,7 +909,7 @@ def capture_installed_helper():
         try:
             with upload_to_s3._select_helper(upload_to_s3.REPOSITORY) as helper:
                 return {
-                    name: (helper.parents[1] / name).read_bytes()
+                    name: (helper.entry_point.parents[1] / name).read_bytes()
                     for name in ASSESSED_INPUTS
                 }
         except (FileNotFoundError, ValueError) as error:

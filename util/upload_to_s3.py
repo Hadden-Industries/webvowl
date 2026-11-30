@@ -44,6 +44,14 @@ SHA256 = re.compile(r"[a-f0-9]{64}")
 
 
 @dataclass(frozen=True, slots=True)
+class HelperSnapshot:
+    """Executable path and raw file digests of the privately held supplier."""
+
+    entry_point: Path
+    file_digests: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ReleaseMember:
     """Path, byte count and SHA-256 from the shared release stage."""
 
@@ -99,6 +107,7 @@ def _select_helper(repository):
         raise FileNotFoundError(f"Helper script not found at '{helper}'")
     with tempfile.TemporaryDirectory(prefix="webvowl-s3-helper-") as owned:
         snapshot = Path(owned)
+        file_digests = []
         for name, (approved, maximum_bytes) in HELPER_INPUTS.items():
             original = _read_helper_input(sibling / name, maximum_bytes)
             if (
@@ -113,7 +122,10 @@ def _select_helper(repository):
             captured = snapshot / name
             captured.parent.mkdir(parents=True, exist_ok=True)
             captured.write_bytes(original)
-        yield snapshot / "scripts/upload_to_s3.py"
+            file_digests.append((name, hashlib.sha256(original).hexdigest()))
+        yield HelperSnapshot(
+            snapshot / "scripts/upload_to_s3.py", tuple(sorted(file_digests))
+        )
 
 
 def _sha256(path):
@@ -412,15 +424,20 @@ def deploy(repository, *, run=subprocess.run):
             if measured
             else f"commit {revision}"
         )
+        supplier_identity = ", ".join(
+            f"{name}={digest}" for name, digest in helper.file_digests
+        )
         print(
             f"Deploying {len(expected)} verified production files to {TARGET_URI}/ "
-            f"from source {source_identity} with manifest {descriptor['manifestSha256']}.",
+            f"from source {source_identity} with manifest {descriptor['manifestSha256']}, "
+            f"using assessed supplier revision {HELPER_REVISION} and snapshot SHA-256 [{supplier_identity}].",
             file=sys.stderr,
+            flush=True,
         )
         command = [
             sys.executable,
             "-B",
-            str(helper),
+            str(helper.entry_point),
             str(source),
             "--bucket",
             BUCKET,
@@ -434,7 +451,7 @@ def deploy(repository, *, run=subprocess.run):
         ]
         # A safe-path interpreter may omit the script directory. Keep the
         # captured runtime first while retaining operator-installed libraries.
-        module_path = str(helper.parent)
+        module_path = str(helper.entry_point.parent)
         if inherited := os.environ.get("PYTHONPATH"):
             module_path += os.pathsep + inherited
         try:
