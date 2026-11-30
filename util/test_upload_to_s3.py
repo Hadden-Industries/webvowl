@@ -7,6 +7,8 @@ import importlib.util
 import io
 import json
 import mimetypes
+import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -23,13 +25,20 @@ import upload_to_s3
 BUCKET = "haddenindustries-com-static-assets"
 REGION = "eu-west-1"
 PREFIX = "webvowl"
-HELPER = (
-    upload_to_s3.REPOSITORY.parent / "amazon-aws/scripts/upload_to_s3.py"
-).resolve()
 ASSESSED_INPUTS = upload_to_s3.HELPER_INPUTS
 FIXTURE_AUTHORITY = {
-    "scripts/upload_to_s3.py": b"# An offline stand-in owns this subprocess boundary.\n",
-    "scripts/_python_runtime.py": b"# The stand-in's assessed runtime.\n",
+    "scripts/upload_to_s3.py": (
+        b"import json\n"
+        b"from _python_runtime import CONTEXT\n"
+        b"from fixture_operator_dependency import LABEL\n"
+        b'print(json.dumps(["reviewed entry", *CONTEXT, LABEL]))\n'
+    ),
+    "scripts/_python_runtime.py": (
+        b"from pathlib import Path\n"
+        b'VERSION = Path(__file__).resolve().parents[1] / ".python-version"\n'
+        b'CONTEXT = ("reviewed runtime", VERSION.read_text(encoding="utf-8").strip())\n'
+    ),
+    ".python-version": b">=3.15.2\n",
 }
 PAYLOAD = {
     "index.html": b"new application entry",
@@ -57,6 +66,7 @@ class OfflineTransport:
             ADJACENT: self.object(ADJACENT, b"adjacent bytes"),
         }
         self.stage = None
+        self.helper_snapshot = None
         self.stage_fault = None
         self.helper_exit = 0
         self.fail_upload = False
@@ -66,7 +76,7 @@ class OfflineTransport:
         self.wrong_get_bytes = False
         self.reported_prefix = PREFIX
         self.invalidation_status = "completed"
-        self.native_helper = None
+        self.native_helper = False
         self.stage_process = None
 
     @staticmethod
@@ -142,6 +152,7 @@ class OfflineTransport:
         )
 
     def check_helper_command(self, command):
+        self.helper_snapshot = Path(command[2]).parents[1]
         self.stage = Path(command[3])
         self.operations.append(("helper", command[3]))
         assert self.stage.is_dir()
@@ -235,12 +246,13 @@ class OfflineTransport:
         output = io.StringIO()
         code = 0
         with (
-            patch.object(self.native_helper, "run_cli_command", self.aws),
+            load_captured_helper(Path(command[2])) as helper,
+            patch.object(helper, "run_cli_command", self.aws),
             patch.object(sys, "argv", command[2:]),
             contextlib.redirect_stdout(output),
         ):
             try:
-                self.native_helper.main()
+                helper.main()
             except SystemExit as error:
                 code = error.code
         return subprocess.CompletedProcess(
@@ -377,33 +389,42 @@ class DeploymentWrapperTests(unittest.TestCase):
             self.fixture_helper(checkout)
         return checkout
 
-    def fixture_helper(self, checkout):
+    def fixture_helper(self, checkout, inputs=None, approved=None):
         sibling = checkout.parent / "amazon-aws"
-        for name, content in FIXTURE_AUTHORITY.items():
+        if inputs is None:
+            inputs = FIXTURE_AUTHORITY
+        for name, content in inputs.items():
             path = sibling / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
+        if approved is None:
+            approved = {}
+            for name, content in inputs.items():
+                normalized = content.replace(b"\r\n", b"\n")
+                approved[name] = (
+                    hashlib.sha256(normalized).hexdigest(),
+                    len(normalized.replace(b"\n", b"\r\n")),
+                )
         self.enterContext(
             patch.object(
                 upload_to_s3,
                 "HELPER_INPUTS",
-                {
-                    name: hashlib.sha256(content).hexdigest()
-                    for name, content in FIXTURE_AUTHORITY.items()
-                },
+                approved,
             )
         )
         return sibling
 
     def deploy(self, checkout, transport):
         output, errors = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-            status = upload_to_s3.deploy(checkout, run=transport.run)
-        if transport.stage:
-            self.assertFalse(
-                transport.stage.exists(),
-                "Owned stages must be cleaned when the wrapper exits",
-            )
+        try:
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                status = upload_to_s3.deploy(checkout, run=transport.run)
+        finally:
+            for owned in (transport.stage, transport.helper_snapshot):
+                if owned is not None:
+                    self.assertFalse(
+                        owned.exists(), f"Temporary directory left at {owned}"
+                    )
         return status, output.getvalue(), errors.getvalue()
 
     def test_refuses_empty_incomplete_changed_or_extra_stage_before_remote_calls(self):
@@ -429,11 +450,178 @@ class DeploymentWrapperTests(unittest.TestCase):
                 upload_to_s3.deploy(checkout, run=run)
             run.assert_not_called()
 
+    def test_launch_uses_the_same_reviewed_bytes_after_the_sibling_changes(self):
+        checkout = self.checkout()
+        sibling = checkout.parent / "amazon-aws"
+        entry_name = "scripts/upload_to_s3.py"
+        runtime_name = "scripts/_python_runtime.py"
+        # Preserve the actual selected byte representation, including CRLF.
+        reviewed = dict(FIXTURE_AUTHORITY)
+        reviewed[runtime_name] = reviewed[runtime_name].replace(b"\n", b"\r\n")
+        (sibling / runtime_name).write_bytes(reviewed[runtime_name])
+        operator = checkout.parent / "operator-modules"
+        operator.mkdir()
+        (operator / "fixture_operator_dependency.py").write_bytes(
+            b'LABEL = "operator library"\n'
+        )
+        transport = OfflineTransport()
+        captures = []
+
+        def run(command, **options):
+            if command[0] == "node":
+                staged = transport.run(command, **options)
+                self.assertEqual(
+                    {name: (sibling / name).read_bytes() for name in reviewed},
+                    reviewed,
+                )
+                (sibling / entry_name).write_bytes(b"# A subsequent supplier edit\n")
+                (sibling / runtime_name).unlink()
+                (sibling / ".python-version").unlink()
+                return staged
+            if command[0] == sys.executable:
+                launched = Path(command[2])
+                stage = Path(command[3])
+                capture = launched.parents[1]
+                self.assertFalse(launched.is_relative_to(sibling))
+                self.assertFalse(launched.is_relative_to(stage))
+                self.assertEqual(
+                    {name: (capture / name).read_bytes() for name in reviewed},
+                    reviewed,
+                )
+                self.assertFalse((sibling / runtime_name).exists())
+                captures.append(capture)
+                observed = subprocess.run(
+                    command,
+                    check=True,
+                    capture_output=True,
+                    encoding="utf-8",
+                    env=options.get("env"),
+                )
+                self.assertEqual(
+                    json.loads(observed.stdout),
+                    [
+                        "reviewed entry",
+                        "reviewed runtime",
+                        ">=3.15.2",
+                        "operator library",
+                    ],
+                )
+            return transport.run(command, **options)
+
+        with (
+            patch.dict(
+                os.environ, {"PYTHONSAFEPATH": "1", "PYTHONPATH": str(operator)}
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(upload_to_s3.deploy(checkout, run=run), 0)
+        self.assertEqual(len(captures), 1)
+        self.assertFalse(captures[0].exists())
+        self.assertFalse(transport.stage.exists())
+
+        with patch("subprocess.run") as next_run:
+            with self.assertRaisesRegex(
+                ValueError, "upload_to_s3.py differs from assessed"
+            ):
+                upload_to_s3.deploy(checkout, run=next_run)
+            next_run.assert_not_called()
+
+    def test_partial_helper_capture_is_cleaned_before_any_subprocess(self):
+        checkout = self.checkout()
+        sibling = checkout.parent / "amazon-aws"
+        write_bytes = Path.write_bytes
+        snapshots = []
+
+        def fail_runtime_copy(path, content):
+            if path.name == "_python_runtime.py":
+                self.assertFalse(path.is_relative_to(sibling))
+                snapshot = path.parents[1]
+                self.assertTrue((snapshot / "scripts/upload_to_s3.py").is_file())
+                snapshots.append(snapshot)
+                raise OSError("Controlled snapshot write failure")
+            return write_bytes(path, content)
+
+        with (
+            patch.object(Path, "write_bytes", fail_runtime_copy),
+            patch("subprocess.run") as run,
+        ):
+            with self.assertRaisesRegex(OSError, "snapshot write failure"):
+                upload_to_s3.deploy(checkout, run=run)
+            run.assert_not_called()
+        self.assertEqual(len(snapshots), 1)
+        self.assertFalse(snapshots[0].exists())
+
+    def test_supplier_capture_checks_the_opened_handle_and_bounds_the_read(self):
+        checkout = self.checkout()
+        name = "scripts/upload_to_s3.py"
+        ceiling = len(FIXTURE_AUTHORITY[name].replace(b"\n", b"\r\n"))
+        real_fstat = os.fstat
+        fixture_descriptor = -45
+        for mode, size, should_read in (
+            (stat.S_IFDIR, 1, False),
+            (stat.S_IFREG, ceiling + 1, False),
+            (stat.S_IFREG, ceiling, True),
+        ):
+            with self.subTest(mode=mode, size=size):
+
+                def descriptor_stat(descriptor, mode=mode, size=size):
+                    if descriptor == fixture_descriptor:
+                        return types.SimpleNamespace(st_mode=mode, st_size=size)
+                    return real_fstat(descriptor)
+
+                with (
+                    patch.object(upload_to_s3, "open", create=True) as opened,
+                    patch.object(os, "fstat", descriptor_stat),
+                ):
+                    handle = opened.return_value.__enter__.return_value
+                    handle.fileno.return_value = fixture_descriptor
+                    handle.read.return_value = b"x" * (ceiling + 1)
+                    with (
+                        self.assertRaisesRegex(
+                            ValueError, "upload_to_s3.py differs from assessed"
+                        ),
+                        upload_to_s3._select_helper(checkout),
+                    ):
+                        self.fail("The refused file was selected")
+                    self.assertEqual(opened.call_count, 1)
+                    if should_read:
+                        handle.read.assert_called_once_with(ceiling + 1)
+                    else:
+                        handle.read.assert_not_called()
+
+    def test_interrupted_helper_keeps_interrupt_status_and_cleans_both_directories(
+        self,
+    ):
+        checkout = self.checkout()
+        transport = OfflineTransport()
+
+        def run(command, **options):
+            if command[0] == sys.executable:
+                transport.check_helper_command(command)
+                raise KeyboardInterrupt
+            return transport.run(command, **options)
+
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(upload_to_s3.deploy(checkout, run=run), 130)
+        self.assertIn(("readback", "list-objects-v2"), transport.operations)
+        self.assertFalse(transport.helper_snapshot.exists())
+        self.assertFalse(transport.stage.exists())
+
     def test_unrelated_sibling_commit_keeps_reviewed_helper_and_runtime_changes_refuse(
         self,
     ):
         checkout = self.checkout(with_helper=False)
         sibling = self.fixture_helper(checkout)
+        git_environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.upper().startswith("GIT_")
+        }
+        git_environment.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
 
         def git(*args):
             return subprocess.run(
@@ -451,30 +639,47 @@ class DeploymentWrapperTests(unittest.TestCase):
                     *args,
                 ],
                 cwd=sibling,
+                env=git_environment,
                 check=True,
                 capture_output=True,
                 encoding="utf-8",
             ).stdout.strip()
 
-        git("init")
-        git("add", "scripts")
+        git("init", "--template=")
+        self.assertEqual(
+            Path(git("rev-parse", "--show-toplevel")).resolve(), sibling.resolve()
+        )
+        metadata = sibling / ".git"
+        self.assertTrue(metadata.is_dir())
+        self.assertEqual(
+            (sibling / git("rev-parse", "--git-common-dir")).resolve(),
+            metadata.resolve(),
+        )
+        self.assertFalse((metadata / "objects/info/alternates").exists())
+        git("add", "scripts", ".python-version")
         git("commit", "-m", "Review fixture helper authority")
         assessed = git("rev-parse", "HEAD")
-        helper = upload_to_s3._select_helper(checkout)
         (sibling / "unrelated.txt").write_bytes(b"unrelated documentation\n")
         git("add", "unrelated.txt")
         git("commit", "-m", "Add unrelated documentation")
         self.assertNotEqual(git("rev-parse", "HEAD"), assessed)
-        self.assertEqual(upload_to_s3._select_helper(checkout), helper)
+        with upload_to_s3._select_helper(checkout) as helper:
+            self.assertEqual(
+                helper.read_bytes(), FIXTURE_AUTHORITY["scripts/upload_to_s3.py"]
+            )
+            self.assertFalse((helper.parents[1] / "unrelated.txt").exists())
 
         runtime = sibling / "scripts/_python_runtime.py"
-        runtime.write_bytes(
-            FIXTURE_AUTHORITY["scripts/_python_runtime.py"].replace(b"\n", b"\r\n")
-        )
-        self.assertEqual(upload_to_s3._select_helper(checkout), helper)
+        crlf = FIXTURE_AUTHORITY["scripts/_python_runtime.py"].replace(b"\n", b"\r\n")
+        runtime.write_bytes(crlf)
+        with upload_to_s3._select_helper(checkout) as helper:
+            self.assertEqual(helper.with_name(runtime.name).read_bytes(), crlf)
         runtime.write_bytes(b"# changed runtime authority\n")
-        with self.assertRaisesRegex(ValueError, "runtime.py differs from assessed"):
-            upload_to_s3._select_helper(checkout)
+        with (
+            self.assertRaisesRegex(ValueError, "runtime.py differs from assessed"),
+            upload_to_s3._select_helper(checkout),
+        ):
+            self.fail("Changed runtime was admitted")
 
     def test_byte_and_header_verification_are_independent(self):
         checkout = self.checkout()
@@ -598,16 +803,13 @@ class DeploymentWrapperTests(unittest.TestCase):
         self.assertNotIn("webvowl/old.js", interrupted.objects)
         self.assertIn("webvowl/operator.txt", interrupted.objects)
 
-    @unittest.skipUnless(
-        HELPER.is_file(),
-        "Pinned sibling uploader is required for the native offline integration",
-    )
     def test_pinned_helper_mirrors_actual_stage_and_retries_partial_effects(self):
+        inputs = capture_installed_helper()
         fixture = release_fixtures.ReleaseZipTests()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         candidate = fixture.accepted_zip()
-        self.fixture_helper(fixture.checkout)
+        self.fixture_helper(fixture.checkout, inputs, ASSESSED_INPUTS)
         with zipfile.ZipFile(candidate) as archive:
             payload = {
                 info.filename.removeprefix("webvowl/"): archive.read(info)
@@ -615,7 +817,7 @@ class DeploymentWrapperTests(unittest.TestCase):
             }
         self.assertEqual(payload, release_fixtures.PUBLIC_PAYLOAD)
         transport = OfflineTransport(payload=payload)
-        transport.native_helper = load_pinned_helper()
+        transport.native_helper = True
         transport.stage_process = fixture.node
 
         transport.fail_upload = True
@@ -679,24 +881,36 @@ class DeploymentWrapperTests(unittest.TestCase):
         self.assertEqual(first_deployment.objects, transport.objects)
 
 
-def load_pinned_helper():
-    """Execute the pinned owner's planner against a fake transport and CRC source."""
+def capture_installed_helper():
     with patch.object(upload_to_s3, "HELPER_INPUTS", ASSESSED_INPUTS):
         try:
-            upload_to_s3._select_helper(upload_to_s3.REPOSITORY)
+            with upload_to_s3._select_helper(upload_to_s3.REPOSITORY) as helper:
+                return {
+                    name: (helper.parents[1] / name).read_bytes()
+                    for name in ASSESSED_INPUTS
+                }
         except (FileNotFoundError, ValueError) as error:
             raise unittest.SkipTest(str(error)) from error
-    spec = importlib.util.spec_from_file_location("offline_aws_helper", HELPER)
+
+
+@contextlib.contextmanager
+def load_captured_helper(helper):
+    """Execute the wrapper's selected helper with offline provider and CRC ports."""
+    spec = importlib.util.spec_from_file_location("offline_aws_helper", helper)
     module = importlib.util.module_from_spec(spec)
     crc_standin = types.SimpleNamespace(crc64nvme=zlib.crc32)
     awscrt = types.SimpleNamespace(checksums=crc_standin)
     with (
-        patch.object(sys, "path", [str(HELPER.parent), *sys.path]),
+        patch.object(sys, "path", [str(helper.parent), *sys.path]),
         patch.object(sys, "dont_write_bytecode", True),
         patch.dict(sys.modules, {"awscrt": awscrt, spec.name: module}),
     ):
+        sys.modules.pop("_python_runtime", None)
         spec.loader.exec_module(module)
-    return module
+        assert Path(sys.modules["_python_runtime"].__file__) == helper.with_name(
+            "_python_runtime.py"
+        )
+        yield module
 
 
 class DeploymentArgumentsTests(unittest.TestCase):

@@ -4,11 +4,13 @@ import argparse
 import hashlib
 import json
 import mimetypes
+import os
 import re
 import stat
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from email.message import EmailMessage
 from pathlib import Path
@@ -21,10 +23,20 @@ TARGET = {"bucket": BUCKET, "prefix": PREFIX, "uri": TARGET_URI}
 HELPER_REVISION = "68c8ca967ffa07709496e08cf6eefe40e890270f"
 # Git checkout line endings may differ. The reviewed Python sources and runtime
 # version declaration have the same meaning with CRLF or LF.
+# Each pair gives the LF digest and the maximum length with every LF expanded.
 HELPER_INPUTS = {
-    "scripts/upload_to_s3.py": "b425d745a6ada4c169b896c436c3cfcd2e38cdb6a5dff2034fc730062cd2e3d1",
-    "scripts/_python_runtime.py": "2b10076ec64442d7332e546a3ce0f689347c379e259af46f25a3e6821ed7cef5",
-    ".python-version": "7ee65e010e44e76368fd206dc1a9b566673af376bfbde1ebd9dc6a8454313f7e",
+    "scripts/upload_to_s3.py": (
+        "b425d745a6ada4c169b896c436c3cfcd2e38cdb6a5dff2034fc730062cd2e3d1",
+        131_339,
+    ),
+    "scripts/_python_runtime.py": (
+        "2b10076ec64442d7332e546a3ce0f689347c379e259af46f25a3e6821ed7cef5",
+        830,
+    ),
+    ".python-version": (
+        "7ee65e010e44e76368fd206dc1a9b566673af376bfbde1ebd9dc6a8454313f7e",
+        10,
+    ),
 }
 REPOSITORY = Path(__file__).resolve().parents[1]
 STAGING_SCRIPT = Path(__file__).with_name("releaseStaging.mjs").resolve()
@@ -60,23 +72,48 @@ def _output(run, command, operation):
     return result.stdout
 
 
+def _open_helper_input(path, flags):
+    # Refuse a final symlink or a blocking special-file open where supported.
+    return os.open(
+        path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    )
+
+
+def _read_helper_input(path, maximum_bytes):
+    if not path.is_file() or path.resolve() != path:
+        return None
+    with open(path, "rb", opener=_open_helper_input) as opened:
+        info = os.fstat(opened.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > maximum_bytes:
+            return None
+        # Bound a file that grows after the descriptor's size check as well.
+        return opened.read(maximum_bytes + 1)
+
+
+@contextmanager
 def _select_helper(repository):
+    """Own the verified supplier files for the lifetime of the invocation."""
     sibling = (repository.parent / "amazon-aws").resolve()
     helper = sibling / "scripts/upload_to_s3.py"
     if not helper.is_file():
         raise FileNotFoundError(f"Helper script not found at '{helper}'")
-    for name, approved in HELPER_INPUTS.items():
-        path = sibling / name
-        if (
-            not path.is_file()
-            or path.resolve() != path
-            or hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-            != approved
-        ):
-            raise ValueError(
-                f"S3 helper input {name} differs from assessed amazon-aws {HELPER_REVISION}"
-            )
-    return helper
+    with tempfile.TemporaryDirectory(prefix="webvowl-s3-helper-") as owned:
+        snapshot = Path(owned)
+        for name, (approved, maximum_bytes) in HELPER_INPUTS.items():
+            original = _read_helper_input(sibling / name, maximum_bytes)
+            if (
+                original is None
+                or len(original) > maximum_bytes
+                or hashlib.sha256(original.replace(b"\r\n", b"\n")).hexdigest()
+                != approved
+            ):
+                raise ValueError(
+                    f"S3 helper input {name} differs from assessed amazon-aws {HELPER_REVISION}"
+                )
+            captured = snapshot / name
+            captured.parent.mkdir(parents=True, exist_ok=True)
+            captured.write_bytes(original)
+        yield snapshot / "scripts/upload_to_s3.py"
 
 
 def _sha256(path):
@@ -348,8 +385,10 @@ def _reports_target(report):
 def deploy(repository, *, run=subprocess.run):
     """Keep the verified stage alive through sync, invalidation and S3 readback."""
     repository = Path(repository).resolve()
-    helper = _select_helper(repository)
-    with tempfile.TemporaryDirectory(prefix="webvowl-deploy-") as owned:
+    with (
+        _select_helper(repository) as helper,
+        tempfile.TemporaryDirectory(prefix="webvowl-deploy-") as owned,
+    ):
         work = Path(owned)
         descriptor = json.loads(
             _output(
@@ -393,6 +432,11 @@ def deploy(repository, *, run=subprocess.run):
             "--invalidate-cloudfront",
             "--json",
         ]
+        # A safe-path interpreter may omit the script directory. Keep the
+        # captured runtime first while retaining operator-installed libraries.
+        module_path = str(helper.parent)
+        if inherited := os.environ.get("PYTHONPATH"):
+            module_path += os.pathsep + inherited
         try:
             result = run(
                 command,
@@ -400,6 +444,7 @@ def deploy(repository, *, run=subprocess.run):
                 stdout=subprocess.PIPE,
                 encoding="utf-8",
                 stdin=subprocess.DEVNULL,
+                env={**os.environ, "PYTHONPATH": module_path},
             )
         except KeyboardInterrupt:
             _reconcile_failed_attempt(run, expected)
