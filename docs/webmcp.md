@@ -54,7 +54,9 @@ The [ontology cache consumer guide](ontology-cache/consumer.md) explains the pro
 
 `export_visualization` produces SVG by default.
 Its `format` options are `svg`, `vowl-json`, `turtle` and `latex`.
-Download the latest browser-local artifact from **Export**.
+To save the exact artifact identified by the tool result, open **Export** and choose **Save link as** from the browser context menu on the matching format link.
+While that link is current, it points to the bytes identified by the reported digest and carries the reported filename.
+A regular click creates and downloads a fresh artifact.
 A successful replacement or closing the page retires its download link.
 Whether an agent can attach the file to its conversation depends on the client.
 
