@@ -10,6 +10,7 @@ import {
   canonicalLoadingMessage,
 } from "./canonicalVowlFailure.js";
 import { createCanonicalVowlSourceAcquisition } from "./canonicalVowlSourceAcquisition.js";
+import { assertCanonicalInputTextByteLimit } from "./canonicalInputByteLimit.js";
 import { applyCanonicalEditorCommand } from "./canonicalVowlEditorCommands.js";
 import {
   createOntologyInspector,
@@ -70,6 +71,25 @@ const idle = {
   temporaryPresentation: null,
   error: null,
 };
+
+const textSourceKinds = new Set(["ontology-text", "vowl-json-text"]);
+
+function snapshotLoadSource(source) {
+  // Preflight the ordinary data fields without evaluating embedding accessors.
+  const kind = Object.getOwnPropertyDescriptor(source ?? {}, "kind");
+  const text =
+    kind?.enumerable && textSourceKinds.has(kind.value)
+      ? Object.getOwnPropertyDescriptor(source, "text")
+      : undefined;
+  const checkedText = text?.enumerable ? text.value : undefined;
+  assertCanonicalInputTextByteLimit(checkedText);
+  const snapshot = structuredClone(source);
+  if (textSourceKinds.has(snapshot?.kind) && snapshot.text !== checkedText) {
+    // A cloned accessor value still needs admission before encoding.
+    assertCanonicalInputTextByteLimit(snapshot.text);
+  }
+  return snapshot;
+}
 
 /** Candidate application owner. It never creates or interprets a legacy model. */
 export function createCanonicalWebVowlController({
@@ -912,10 +932,10 @@ export function createCanonicalWebVowlController({
       const initial = createInitialVisualizationRequest(
         initialVisualization ?? {},
       );
-      const retained = structuredClone(source);
+      const ticket = lifecycle.prepare("loadOntology", { signal });
+      const retained = snapshotLoadSource(source);
       cacheObservation?.dispose();
       cacheObservation = undefined;
-      const ticket = lifecycle.prepare("loadOntology", { signal });
       countAdjustment.cancel();
       ticket.prepareScene();
       ticket.accept();

@@ -3,6 +3,7 @@ import { OWLOntologyLoaderConfiguration } from "owlapi/model";
 import { namespaces, profiles, migrationDialect as LEGACY_DIALECT } from "vowl";
 import { isIri } from "@hyperjump/uri";
 import "../../css/canonicalMergeDialog.css";
+import { assertCanonicalInputTextByteLimit } from "../controller/canonicalInputByteLimit.js";
 import { requestCanonicalCreation } from "./canonicalCreationDialog.js";
 
 let nextId = 0;
@@ -287,6 +288,9 @@ export async function selectCanonicalLocalSource({
 } = {}) {
   const displayName = file?.name ?? "Direct input";
   signal?.throwIfAborted();
+  if (!file) {
+    assertCanonicalInputTextByteLimit(text);
+  }
   if (file?.size > OWLOntologyLoaderConfiguration.defaults().maxInputBytes) {
     const error = new RangeError("The document exceeds the input byte limit.");
     error.code = "RESOURCE_LIMIT_EXCEEDED";

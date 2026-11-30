@@ -20,6 +20,101 @@ test("oversized local input is rejected before reading or asking for its syntax"
   expect(select).not.toHaveBeenCalled();
 });
 
+test("rejects oversized paste before scanning its leading whitespace or opening the format prompt", async () => {
+  const text = " ".repeat(16384) + "{}";
+  const defaults = OWLOntologyLoaderConfiguration.defaults();
+  const limit = jest
+    .spyOn(OWLOntologyLoaderConfiguration, "defaults")
+    .mockReturnValue({ ...defaults, maxInputBytes: 8192 });
+  const codeAt = jest.spyOn(String.prototype, "charCodeAt");
+  const select = jest.fn(async () => null);
+  try {
+    await expect(
+      selectCanonicalLocalSource({ text, select }),
+    ).rejects.toMatchObject({ code: "RESOURCE_LIMIT_EXCEEDED" });
+    expect(codeAt.mock.contexts).not.toContain(text);
+    expect(select).not.toHaveBeenCalled();
+  } finally {
+    codeAt.mockRestore();
+    limit.mockRestore();
+  }
+});
+
+test.each([
+  [
+    "BOM, supplementary code points and lone surrogates",
+    "\uFEFFé😀\uD800z\uDC00",
+  ],
+  [
+    "a surrogate pair split at 4096 code units",
+    "\uFEFF" + " ".repeat(4094) + "😀界",
+  ],
+  [
+    "a lone high surrogate split at 8192 code units",
+    " ".repeat(8191) + "\uD800z\uDC00",
+  ],
+])("matches native UTF-8 byte counts for %s", async (_case, text) => {
+  const expectedBytes = new TextEncoder().encode(text).byteLength;
+  const defaults = OWLOntologyLoaderConfiguration.defaults();
+  const limit = jest.spyOn(OWLOntologyLoaderConfiguration, "defaults");
+  const select = jest.fn(async () => ({
+    kind: "owl",
+    format: "turtle",
+    documentIri: "urn:pasted",
+  }));
+  try {
+    limit.mockReturnValue({ ...defaults, maxInputBytes: expectedBytes });
+    await expect(selectCanonicalLocalSource({ text, select })).resolves.toEqual(
+      {
+        kind: "ontology-text",
+        text,
+        format: "turtle",
+        documentIri: "urn:pasted",
+        displayName: "Direct input",
+      },
+    );
+    limit.mockReturnValue({ ...defaults, maxInputBytes: expectedBytes - 1 });
+    await expect(
+      selectCanonicalLocalSource({ text, select }),
+    ).rejects.toMatchObject({ code: "RESOURCE_LIMIT_EXCEEDED" });
+    expect(select).toHaveBeenCalledTimes(1);
+  } finally {
+    limit.mockRestore();
+  }
+});
+
+test("uses one bounded measurement buffer and stops once multibyte paste exceeds its limit", async () => {
+  const text = "界".repeat(16384);
+  const defaults = OWLOntologyLoaderConfiguration.defaults();
+  expect(new TextEncoder().encode(text).byteLength).toBe(49152);
+  const limit = jest
+    .spyOn(OWLOntologyLoaderConfiguration, "defaults")
+    .mockReturnValue({ ...defaults, maxInputBytes: text.length });
+  const entire = jest.spyOn(TextEncoder.prototype, "encode");
+  const partial = jest.spyOn(TextEncoder.prototype, "encodeInto");
+  const select = jest.fn(async () => null);
+  try {
+    await expect(
+      selectCanonicalLocalSource({ text, select }),
+    ).rejects.toMatchObject({ code: "RESOURCE_LIMIT_EXCEEDED" });
+    expect(entire).not.toHaveBeenCalledWith(text);
+    expect(partial).toHaveBeenCalled();
+    const examinedCodeUnits = partial.mock.calls.reduce(
+      (total, [piece]) => total + piece.length,
+      0,
+    );
+    expect(examinedCodeUnits).toBeLessThan(text.length);
+    const buffers = new Set(partial.mock.calls.map(([, buffer]) => buffer));
+    expect(buffers.size).toBe(1);
+    expect([...buffers][0].byteLength).toBeLessThanOrEqual(16384);
+    expect(select).not.toHaveBeenCalled();
+  } finally {
+    entire.mockRestore();
+    partial.mockRestore();
+    limit.mockRestore();
+  }
+});
+
 test("new ontology input admits the author's exact identity and escaped title", async () => {
   const label = 'A "new" ontology\nwith Unicode: Δ';
   const source = await createCanonicalOntologySource({

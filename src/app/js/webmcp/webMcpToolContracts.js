@@ -24,6 +24,7 @@ import {
   normalizeVisualizationFilename,
   ONTOLOGY_ROLE_KINDS,
   ONTOLOGY_ELEMENT_KINDS,
+  WebVowlOperationError,
 } from "../controller/webVowlControllerContracts.js";
 
 // The agent-facing surface of this page. Each tool is a
@@ -1945,6 +1946,11 @@ const WEB_MCP_TOOL_ROUTES = Object.freeze({
   load_ontology: Object.freeze({
     normalizeToolInput: normalizeLoadOntologyToolInput,
     controllerOperationName: "loadOntology",
+    // Grant the existing local-source capability only after closed tool validation.
+    createControllerRequest: (request) =>
+      request.source.kind === "ontology-text"
+        ? { ...request, source: { ...request.source, localSource: true } }
+        : request,
   }),
   get_ontology_summary: Object.freeze({
     normalizeToolInput: normalizeOntologySummaryToolInput,
@@ -2235,6 +2241,20 @@ export function createWebMcpToolDispatch({ webVowlController }) {
           ),
         );
       } catch (operationError) {
+        if (
+          toolName === "load_ontology" &&
+          controllerRequest.source.kind === "ontology-text" &&
+          operationError?.code === "MAPPING_BASE_REQUIRED"
+        ) {
+          return projectWebMcpToolFailure(
+            toolName,
+            new WebVowlOperationError({
+              code: "SOURCE_REJECTED",
+              message:
+                "A relative reference in the supplied ontology needs a base IRI. Use absolute IRIs or declare an absolute base where the syntax supports it.",
+            }),
+          );
+        }
         return projectWebMcpToolFailure(toolName, operationError);
       }
     },
