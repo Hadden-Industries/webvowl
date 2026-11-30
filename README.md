@@ -115,6 +115,21 @@ The complete check validates source and corpus storage, runs the tests, then bui
 Use the [CI and quality check guide](docs/continuous-integration.md) to inspect scope, preview formatting, or run the same post-build JSON check as CI.
 For opt-in dependency views and affected Jest feedback, see [Dependency graphs and affected Jest tests](docs/dependency-graph-and-tests.md).
 
+### Create a production ZIP
+
+Run [development setup](#run-locally) to prepare the repository's Python environment.
+From a clean source commit, build and package the application.
+
+```sh
+npm run build
+npm run zip
+```
+
+The archive is named `webvowl-<branch>-<short-sha>.zip` and contains the verified public production files under `webvowl/`.
+The ZIP command reopens the finished archive with Python and checks every member's path, decompressed size and SHA-256 before replacing an existing ZIP.
+Operator files stay in `deploy/`.
+To package an older output directory or a development build, run the production build command from the source commit you want to release.
+
 ### JSON quality and producer ownership
 
 Use `npm run check:json` for a human-readable report, or `npm run --silent inspect:json` to stream version-5 NDJSON.

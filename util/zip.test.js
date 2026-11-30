@@ -7,7 +7,6 @@ import { promisify } from "node:util";
 import {
   buildArchiveName,
   createProjectArchive,
-  createZipArchive,
   readGitMetadata,
 } from "./zip.mjs";
 
@@ -18,44 +17,6 @@ describe("buildArchiveName", () => {
     expect(buildArchiveName("feature/topic\\windows", "a1b2c3d")).toBe(
       "webvowl-feature-topic-windows-a1b2c3d.zip",
     );
-  });
-});
-
-describe("createZipArchive", () => {
-  it("writes the source directory beneath the webvowl archive root", async () => {
-    const temporaryDirectory = await mkdtemp(join(tmpdir(), "webvowl-zip-"));
-    const sourceDirectory = join(temporaryDirectory, "deploy");
-    const outputPath = join(temporaryDirectory, "output.zip");
-
-    try {
-      await mkdir(sourceDirectory);
-      await writeFile(join(sourceDirectory, "example.txt"), "example content");
-
-      const byteCount = await createZipArchive({ outputPath, sourceDirectory });
-      const zip = await readFile(outputPath);
-
-      expect(byteCount).toBe(zip.byteLength);
-      expect(zip.subarray(0, 2).toString()).toBe("PK");
-      expect(zip.includes(Buffer.from("webvowl/example.txt"))).toBe(true);
-    } finally {
-      await rm(temporaryDirectory, { force: true, recursive: true });
-    }
-  });
-
-  it("rejects with the missing deploy directory path", async () => {
-    const temporaryDirectory = await mkdtemp(join(tmpdir(), "webvowl-zip-"));
-    const sourceDirectory = join(temporaryDirectory, "missing-deploy");
-
-    try {
-      await expect(
-        createZipArchive({
-          outputPath: join(temporaryDirectory, "output.zip"),
-          sourceDirectory,
-        }),
-      ).rejects.toThrow(`Deploy directory not found at ${sourceDirectory}`);
-    } finally {
-      await rm(temporaryDirectory, { force: true, recursive: true });
-    }
   });
 });
 
@@ -97,7 +58,7 @@ describe("readGitMetadata", () => {
 });
 
 describe("createProjectArchive", () => {
-  it("creates the named deployment archive at the repository root", async () => {
+  it("refuses an unproven deploy directory and keeps an existing archive", async () => {
     const repository = await mkdtemp(join(tmpdir(), "webvowl-project-"));
 
     try {
@@ -126,15 +87,17 @@ describe("createProjectArchive", () => {
         cwd: repository,
       });
 
-      const result = await createProjectArchive(repository);
-      const zip = await readFile(result.outputPath);
+      const { branch, shortSha } = await readGitMetadata(repository);
+      const outputPath = join(repository, buildArchiveName(branch, shortSha));
+      await writeFile(outputPath, "previous archive");
 
-      expect(result.archiveName).toMatch(
-        /^webvowl-release-test-[a-f\d]{7}\.zip$/u,
+      await expect(createProjectArchive(repository)).rejects.toThrow(
+        /production build/iu,
       );
-      expect(result.outputPath).toBe(join(repository, result.archiveName));
-      expect(result.byteCount).toBe(zip.byteLength);
-      expect(zip.includes(Buffer.from("webvowl/index.html"))).toBe(true);
+      expect(await readFile(outputPath, "utf8")).toBe("previous archive");
+      expect(
+        await readFile(join(repository, "deploy", "index.html"), "utf8"),
+      ).toBe("WebVOWL");
     } finally {
       await rm(repository, { force: true, recursive: true });
     }
