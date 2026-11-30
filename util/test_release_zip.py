@@ -1124,6 +1124,62 @@ await buildCapturedProduction(process.argv[1]);
             (self.deploy / "operator.txt").read_bytes(), LOCAL_ONLY["operator.txt"]
         )
 
+    def test_interrupted_receipt_validation_keeps_the_candidate_in_memory(self):
+        archive = self.accepted_zip()
+        prior_zip = archive.read_bytes()
+        receipt = self.deploy / RELEASE_RECEIPT
+        prior_receipt = receipt.read_bytes()
+        result = self.node(
+            "--input-type=module",
+            "--eval",
+            """
+import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { join } from "node:path";
+import timers from "node:timers/promises";
+import { buildCapturedProduction } from "./util/buildProduction.mjs";
+
+const checkout = process.argv[1];
+const metadata = join(checkout, "deploy", ".vite");
+const cancellation = new AbortController();
+const setImmediate = timers.setImmediate;
+let filesAtYield;
+timers.setImmediate = async (...args) => {
+  if (!new Error().stack.includes("at publishReceipt")) return setImmediate(...args);
+  filesAtYield = readdirSync(metadata).filter(
+    (name) => name.startsWith("webvowl-production-release.json.") && name.endsWith(".tmp"),
+  );
+  await setImmediate(...args);
+  cancellation.abort(new Error("Cancelled at receipt validation"));
+};
+syncBuiltinESMExports();
+process.env.WEBVOWL_FIXTURE_CHECKOUT = checkout;
+process.env.WEBVOWL_FIXTURE_ACTION = "write";
+try {
+  await assert.rejects(
+    buildCapturedProduction(checkout, { signal: cancellation.signal }),
+    /Cancelled at receipt validation/,
+  );
+} finally {
+  timers.setImmediate = setImmediate;
+  syncBuiltinESMExports();
+}
+assert.deepEqual(filesAtYield, [], "A pending receipt was exposed during validation");
+""",
+            "--",
+            str(self.checkout),
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(receipt.read_bytes(), prior_receipt)
+        self.assertEqual(
+            list(receipt.parent.glob("webvowl-production-release.json.*.tmp")), []
+        )
+        self.assert_package_refusal(
+            archive, prior_zip, "Verified production build required"
+        )
+
     def test_measured_source_changes_before_during_and_after_build_refuse_publication(
         self,
     ):

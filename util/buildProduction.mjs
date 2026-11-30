@@ -3,7 +3,10 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
   closeSync,
+  fstatSync,
+  lstatSync,
   openSync,
+  readSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -13,6 +16,7 @@ import process from "node:process";
 import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
+import { sameFileVersion } from "./dependency-graph.mjs";
 import { captureProductionSource } from "./releaseBuildSource.mjs";
 
 const script = fileURLToPath(import.meta.url);
@@ -37,18 +41,33 @@ async function publishReceipt(source, completedOutput, signal) {
     ".vite",
     "webvowl-production-release.json",
   );
+  const bytes = Buffer.from(JSON.stringify(receipt, null, 2) + "\n");
+  await setImmediate();
+  signal.throwIfAborted();
+  source.assertCurrent();
+  completedOutput();
+  signal.throwIfAborted();
+
+  // Keep the candidate private until validation has settled, then replace synchronously.
   const temporary = `${path}.${randomUUID()}.tmp`;
-  const file = openSync(temporary, "wx", 0o600);
+  const file = openSync(temporary, "wx+", 0o600);
   try {
+    let written;
     try {
-      writeFileSync(file, JSON.stringify(receipt, null, 2) + "\n");
+      writeFileSync(file, bytes);
+      written = fstatSync(file, { bigint: true });
+      const readback = Buffer.alloc(bytes.length);
+      if (
+        written.size !== BigInt(bytes.length) ||
+        readSync(file, readback, 0, readback.length, 0) !== bytes.length ||
+        !readback.equals(bytes)
+      )
+        throw new Error("Production receipt bytes changed before publication");
     } finally {
       closeSync(file);
     }
-    await setImmediate();
-    signal.throwIfAborted();
-    source.assertCurrent();
-    completedOutput();
+    if (!sameFileVersion(written, lstatSync(temporary, { bigint: true })))
+      throw new Error("Production receipt file changed before publication");
     signal.throwIfAborted();
     renameSync(temporary, path);
   } finally {
