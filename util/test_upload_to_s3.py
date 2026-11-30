@@ -26,6 +26,11 @@ PREFIX = "webvowl"
 HELPER = (
     upload_to_s3.REPOSITORY.parent / "amazon-aws/scripts/upload_to_s3.py"
 ).resolve()
+ASSESSED_INPUTS = upload_to_s3.HELPER_INPUTS
+FIXTURE_AUTHORITY = {
+    "scripts/upload_to_s3.py": b"# An offline stand-in owns this subprocess boundary.\n",
+    "scripts/_python_runtime.py": b"# The stand-in's assessed runtime.\n",
+}
 PAYLOAD = {
     "index.html": b"new application entry",
     "assets/workers/lazy.js": b"export const lazy = true;",
@@ -56,6 +61,7 @@ class OfflineTransport:
         self.helper_exit = 0
         self.fail_upload = False
         self.partial_delete = False
+        self.truncated_report = False
         self.fail_list = False
         self.wrong_get_bytes = False
         self.reported_prefix = PREFIX
@@ -80,10 +86,6 @@ class OfflineTransport:
         return command[command.index(name) + 1]
 
     def run(self, command, **_options):
-        if command[0] == "git":
-            return subprocess.CompletedProcess(
-                command, 0, stdout=upload_to_s3.HELPER_REVISION + "\n", stderr=""
-            )
         if command[0] == "node":
             if self.stage_process:
                 return self.stage_process(*command[1:])
@@ -191,10 +193,15 @@ class OfflineTransport:
                         },
                     }
                 )
-            for key in sorted(self.objects.keys() & OBSOLETE.keys()):
+            candidates = sorted(self.objects.keys() & OBSOLETE.keys())
+            self.operations.append(("delete-request", candidates))
+            acknowledged = candidates[:1] if self.partial_delete else candidates
+            for key in acknowledged:
                 del self.objects[key]
                 deleted.append({"key": key, "action": "deleted"})
-        return completed(
+            if self.partial_delete and len(acknowledged) < len(candidates):
+                error = {"phase": "s3_delete"}
+        result = completed(
             command,
             {
                 "schema_version": 1,
@@ -215,8 +222,12 @@ class OfflineTransport:
                 },
                 "error": error,
             },
-            self.helper_exit,
+            self.helper_exit or int(error is not None),
         )
+        if self.truncated_report:
+            result.stdout = '{"result":'
+            result.returncode = 27
+        return result
 
     def run_native_helper(self, command):
         payload = self.check_helper_command(command)
@@ -367,11 +378,22 @@ class DeploymentWrapperTests(unittest.TestCase):
         return checkout
 
     def fixture_helper(self, checkout):
-        helper = checkout.parent / "amazon-aws/scripts/upload_to_s3.py"
-        helper.parent.mkdir(parents=True)
-        helper.write_text(
-            "# The test substitutes this subprocess boundary.\n", encoding="utf-8"
+        sibling = checkout.parent / "amazon-aws"
+        for name, content in FIXTURE_AUTHORITY.items():
+            path = sibling / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        self.enterContext(
+            patch.object(
+                upload_to_s3,
+                "HELPER_INPUTS",
+                {
+                    name: hashlib.sha256(content).hexdigest()
+                    for name, content in FIXTURE_AUTHORITY.items()
+                },
+            )
         )
+        return sibling
 
     def deploy(self, checkout, transport):
         output, errors = io.StringIO(), io.StringIO()
@@ -407,14 +429,65 @@ class DeploymentWrapperTests(unittest.TestCase):
                 upload_to_s3.deploy(checkout, run=run)
             run.assert_not_called()
 
+    def test_unrelated_sibling_commit_keeps_reviewed_helper_and_runtime_changes_refuse(
+        self,
+    ):
+        checkout = self.checkout(with_helper=False)
+        sibling = self.fixture_helper(checkout)
+
+        def git(*args):
+            return subprocess.run(
+                [
+                    "git",
+                    "--no-optional-locks",
+                    "-c",
+                    "user.name=WebVOWL Fixture",
+                    "-c",
+                    "user.email=webvowl@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    f"core.hooksPath={sibling / 'unused-hooks'}",
+                    *args,
+                ],
+                cwd=sibling,
+                check=True,
+                capture_output=True,
+                encoding="utf-8",
+            ).stdout.strip()
+
+        git("init")
+        git("add", "scripts")
+        git("commit", "-m", "Review fixture helper authority")
+        assessed = git("rev-parse", "HEAD")
+        helper = upload_to_s3._select_helper(checkout)
+        (sibling / "unrelated.txt").write_bytes(b"unrelated documentation\n")
+        git("add", "unrelated.txt")
+        git("commit", "-m", "Add unrelated documentation")
+        self.assertNotEqual(git("rev-parse", "HEAD"), assessed)
+        self.assertEqual(upload_to_s3._select_helper(checkout), helper)
+
+        runtime = sibling / "scripts/_python_runtime.py"
+        runtime.write_bytes(
+            FIXTURE_AUTHORITY["scripts/_python_runtime.py"].replace(b"\n", b"\r\n")
+        )
+        self.assertEqual(upload_to_s3._select_helper(checkout), helper)
+        runtime.write_bytes(b"# changed runtime authority\n")
+        with self.assertRaisesRegex(ValueError, "runtime.py differs from assessed"):
+            upload_to_s3._select_helper(checkout)
+
     def test_byte_and_header_verification_are_independent(self):
         checkout = self.checkout()
-        for defect in ["bytes", "headers"]:
+        for defect in ["bytes", "headers", "charset"]:
             with self.subTest(defect=defect):
                 transport = OfflineTransport()
                 if defect == "headers":
                     transport.objects["webvowl/index.html"]["ContentType"] = (
                         "application/json"
+                    )
+                if defect == "charset":
+                    transport.objects["webvowl/index.html"]["ContentType"] = (
+                        'text/html; charset="utf-16le"'
                     )
                 transport.wrong_get_bytes = defect == "bytes"
                 expectation = (
@@ -425,6 +498,7 @@ class DeploymentWrapperTests(unittest.TestCase):
                 output = io.StringIO()
                 with (
                     contextlib.redirect_stdout(output),
+                    contextlib.redirect_stderr(io.StringIO()),
                     self.assertRaisesRegex(ValueError, expectation),
                 ):
                     upload_to_s3.deploy(checkout, run=transport.run)
@@ -463,6 +537,66 @@ class DeploymentWrapperTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, expectation):
                     self.deploy(checkout, transport)
                 self.assertFalse(transport.stage.exists())
+
+    def test_wrapper_completes_first_mirror_and_retries_a_partial_deletion_offline(
+        self,
+    ):
+        checkout = self.checkout()
+        fresh = OfflineTransport()
+        status, output, _errors = self.deploy(checkout, fresh)
+        self.assertEqual(status, 0)
+        self.assertIn("SUCCESS: S3 mirror readback verified 2 files", output)
+        desired = {
+            "webvowl/index.html": PAYLOAD["index.html"],
+            "webvowl/assets/workers/lazy.js": PAYLOAD["assets/workers/lazy.js"],
+            ADJACENT: b"adjacent bytes",
+        }
+        exact_deletion = ["webvowl/old.js", "webvowl/operator.txt"]
+        self.assertIn(("delete-request", exact_deletion), fresh.operations)
+        self.assertEqual(
+            {key: item["body"] for key, item in fresh.objects.items()}, desired
+        )
+        self.assertIn(("readback", "get-object"), fresh.operations)
+
+        interrupted = OfflineTransport()
+        interrupted.partial_delete = True
+        status, output, errors = self.deploy(checkout, interrupted)
+        self.assertEqual(status, 1)
+        self.assertNotIn("SUCCESS", output)
+        self.assertIn("remote-only keys 1 ('webvowl/operator.txt')", errors)
+        self.assertEqual(
+            {key: item["body"] for key, item in interrupted.objects.items()},
+            {**desired, "webvowl/operator.txt": b"unknown owner"},
+        )
+        interrupted.partial_delete = False
+        status, output, _errors = self.deploy(checkout, interrupted)
+        self.assertEqual(status, 0)
+        self.assertIn("SUCCESS: S3 mirror readback verified 2 files", output)
+        self.assertEqual(
+            [
+                keys
+                for operation, keys in interrupted.operations
+                if operation == "delete-request"
+            ],
+            [exact_deletion, ["webvowl/operator.txt"]],
+        )
+        self.assertEqual(
+            {key: item["body"] for key, item in interrupted.objects.items()}, desired
+        )
+
+    def test_truncated_helper_result_reconciles_partial_effects_and_keeps_exit(self):
+        checkout = self.checkout()
+        interrupted = OfflineTransport()
+        interrupted.partial_delete = True
+        interrupted.truncated_report = True
+        status, output, errors = self.deploy(checkout, interrupted)
+        self.assertEqual(status, 27)
+        self.assertNotIn("SUCCESS", output)
+        self.assertIn("without a usable deployment outcome", errors)
+        self.assertIn("remote-only keys 1 ('webvowl/operator.txt')", errors)
+        self.assertIn(("readback", "list-objects-v2"), interrupted.operations)
+        self.assertNotIn("webvowl/old.js", interrupted.objects)
+        self.assertIn("webvowl/operator.txt", interrupted.objects)
 
     @unittest.skipUnless(
         HELPER.is_file(),
@@ -547,17 +681,11 @@ class DeploymentWrapperTests(unittest.TestCase):
 
 def load_pinned_helper():
     """Execute the pinned owner's planner against a fake transport and CRC source."""
-    revision = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=HELPER.parents[1],
-        check=True,
-        capture_output=True,
-        encoding="utf-8",
-    ).stdout.strip()
-    if revision != upload_to_s3.HELPER_REVISION:
-        raise AssertionError(
-            "Prepare the pinned Amazon AWS checkout before running this integration"
-        )
+    with patch.object(upload_to_s3, "HELPER_INPUTS", ASSESSED_INPUTS):
+        try:
+            upload_to_s3._select_helper(upload_to_s3.REPOSITORY)
+        except (FileNotFoundError, ValueError) as error:
+            raise unittest.SkipTest(str(error)) from error
     spec = importlib.util.spec_from_file_location("offline_aws_helper", HELPER)
     module = importlib.util.module_from_spec(spec)
     crc_standin = types.SimpleNamespace(crc64nvme=zlib.crc32)

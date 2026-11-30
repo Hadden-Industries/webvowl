@@ -10,13 +10,22 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
+from email.message import EmailMessage
 from pathlib import Path
 
 BUCKET = "haddenindustries-com-static-assets"
 REGION = "eu-west-1"
 PREFIX = "webvowl"
 TARGET_URI = f"s3://{BUCKET}/{PREFIX}"
+TARGET = {"bucket": BUCKET, "prefix": PREFIX, "uri": TARGET_URI}
 HELPER_REVISION = "68c8ca967ffa07709496e08cf6eefe40e890270f"
+# Git checkout line endings may differ. The reviewed Python sources and runtime
+# version declaration have the same meaning with CRLF or LF.
+HELPER_INPUTS = {
+    "scripts/upload_to_s3.py": "b425d745a6ada4c169b896c436c3cfcd2e38cdb6a5dff2034fc730062cd2e3d1",
+    "scripts/_python_runtime.py": "2b10076ec64442d7332e546a3ce0f689347c379e259af46f25a3e6821ed7cef5",
+    ".python-version": "7ee65e010e44e76368fd206dc1a9b566673af376bfbde1ebd9dc6a8454313f7e",
+}
 REPOSITORY = Path(__file__).resolve().parents[1]
 STAGING_SCRIPT = Path(__file__).with_name("releaseStaging.mjs").resolve()
 SHA256 = re.compile(r"[a-f0-9]{64}")
@@ -51,32 +60,22 @@ def _output(run, command, operation):
     return result.stdout
 
 
-def _select_helper(repository, run):
+def _select_helper(repository):
     sibling = (repository.parent / "amazon-aws").resolve()
     helper = sibling / "scripts/upload_to_s3.py"
     if not helper.is_file():
         raise FileNotFoundError(f"Helper script not found at '{helper}'")
-    if helper.resolve() != helper:
-        raise ValueError("The pinned S3 helper must be a regular checkout file")
-    command = ["git", "--no-optional-locks", "-C", str(sibling)]
-    revision = _output(run, [*command, "rev-parse", "HEAD"], "Read S3 helper revision")
-    if revision.strip() != HELPER_REVISION:
-        raise ValueError(f"Deployment requires amazon-aws at {HELPER_REVISION}")
-    _output(
-        run,
-        [
-            *command,
-            "diff",
-            "--quiet",
-            "--no-ext-diff",
-            "HEAD",
-            "--",
-            "scripts/upload_to_s3.py",
-            "scripts/_python_runtime.py",
-            ".python-version",
-        ],
-        "Verify pinned S3 helper files",
-    )
+    for name, approved in HELPER_INPUTS.items():
+        path = sibling / name
+        if (
+            not path.is_file()
+            or path.resolve() != path
+            or hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+            != approved
+        ):
+            raise ValueError(
+                f"S3 helper input {name} differs from assessed amazon-aws {HELPER_REVISION}"
+            )
     return helper
 
 
@@ -255,6 +254,30 @@ def _helper_metadata(result, expected):
     return metadata
 
 
+def _serves_expected_type(value, types, explicit):
+    if not isinstance(value, str):
+        return False
+    normalized = value.casefold()
+    if explicit:
+        return normalized in types
+    media_type, parameters, _ = normalized.partition(";")
+    media_type = media_type.strip()
+    if media_type not in types:
+        return False
+    if not parameters or not media_type.startswith("text/"):
+        return True
+    message = EmailMessage()
+    try:
+        message["Content-Type"] = normalized
+    except ValueError:
+        return False
+    header = message["Content-Type"]
+    return not header.defects and header.params.get("charset", "utf-8") in {
+        "utf-8",
+        "utf8",
+    }
+
+
 def _verify_readback(run, work, expected, metadata):
     observed = _current_objects(run)
     if observed.keys() != expected.keys():
@@ -282,12 +305,9 @@ def _verify_readback(run, work, expected, metadata):
             ):
                 raise ValueError(f"S3 object bytes differ for {key!r}")
         types, explicit, disposition = metadata[key]
-        content_type = str(headers.get("ContentType", "")).casefold()
-        if not explicit:
-            content_type = content_type.split(";", 1)[0].strip()
         encoding = headers.get("ContentEncoding") or ""
         if (
-            content_type not in types
+            not _serves_expected_type(headers.get("ContentType"), types, explicit)
             or headers.get("ContentDisposition") != disposition
             or not isinstance(encoding, str)
             or encoding.casefold() not in {"", "identity"}
@@ -316,10 +336,19 @@ def _report_changes(result):
     )
 
 
+def _reports_target(report):
+    return (
+        isinstance(report, dict)
+        and report.get("schema_version") == 1
+        and report.get("dry_run") is False
+        and report.get("destination") == TARGET
+    )
+
+
 def deploy(repository, *, run=subprocess.run):
     """Keep the verified stage alive through sync, invalidation and S3 readback."""
     repository = Path(repository).resolve()
-    helper = _select_helper(repository, run)
+    helper = _select_helper(repository)
     with tempfile.TemporaryDirectory(prefix="webvowl-deploy-") as owned:
         work = Path(owned)
         descriptor = json.loads(
@@ -337,9 +366,16 @@ def deploy(repository, *, run=subprocess.run):
             )
         )
         source, expected = _verify_stage(work, descriptor)
+        revision = descriptor.get("sourceRevision")
+        measured = descriptor.get("sourceInputSha256")
+        source_identity = (
+            f"measurement {measured} based on {revision}"
+            if measured
+            else f"commit {revision}"
+        )
         print(
             f"Deploying {len(expected)} verified production files to {TARGET_URI}/ "
-            f"from source {descriptor.get('sourceRevision')} with manifest {descriptor['manifestSha256']}.",
+            f"from source {source_identity} with manifest {descriptor['manifestSha256']}.",
             file=sys.stderr,
         )
         command = [
@@ -370,26 +406,27 @@ def deploy(repository, *, run=subprocess.run):
             return 130
 
         if result.returncode:
+            authentication_only = False
             try:
                 report = json.loads(result.stdout)
+                if not _reports_target(report) or report.get("status") != "error":
+                    raise ValueError("Unverified helper report")
+                authentication_only = (
+                    report["error"]["phase"] == "authentication"
+                    and report["result"] is None
+                )
                 _report_changes(report["result"])
-                if report["error"]["phase"] != "authentication":
-                    _reconcile_failed_attempt(run, expected)
             except ValueError, KeyError, TypeError:
                 print(
                     "The S3 helper exited without a usable deployment outcome.",
                     file=sys.stderr,
                 )
+            if not authentication_only:
+                _reconcile_failed_attempt(run, expected)
             return result.returncode
 
         report = json.loads(result.stdout)
-        if (
-            report.get("schema_version") != 1
-            or report.get("status") != "success"
-            or report.get("dry_run") is not False
-            or report.get("destination")
-            != {"bucket": BUCKET, "prefix": PREFIX, "uri": TARGET_URI}
-        ):
+        if not _reports_target(report) or report.get("status") != "success":
             raise ValueError(
                 "S3 helper did not report a completed deployment to the selected target"
             )
