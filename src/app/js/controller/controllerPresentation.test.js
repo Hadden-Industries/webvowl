@@ -78,6 +78,53 @@ test("human and agent neighborhood actions publish the same bounded temporary st
     expect(state.toolResult.temporaryPresentation).toEqual(human);
     expect(JSON.stringify(state).length).toBeLessThanOrEqual(1500);
     expect(await h.session.capture()).toEqual(ordinary);
+    expect(
+      await dispatch.callWebMcpTool("clear_ontology_neighborhood", {}),
+    ).toMatchObject({
+      isSuccess: true,
+      toolResult: { status: "cleared", loadGeneration: 1, documentRevision: 0 },
+    });
+    expect(
+      (await dispatch.callWebMcpTool("get_visualization_state", {})).toolResult
+        .temporaryPresentation,
+    ).toBeNull();
+    expect(h.session.hasNeighborhood()).toBe(false);
+    expect(await h.session.capture()).toEqual(ordinary);
+  } finally {
+    h.controller.dispose();
+  }
+});
+
+test("WebMCP selects a drawn occurrence only in its current load generation", async () => {
+  const h = await canonicalControllerHarness();
+  const { callWebMcpTool } = createWebMcpToolDispatch({
+    webVowlController: h.controller,
+  });
+  async function firstOccurrence() {
+    const page = await callWebMcpTool("get_visualization_arrangement", {
+      limit: 1,
+    });
+    expect(page.isSuccess).toBe(true);
+    expect(page.toolResult.occurrences).toHaveLength(1);
+    return page.toolResult.occurrences[0].reference;
+  }
+  const select = (reference) =>
+    callWebMcpTool("select_visualization_element", { reference });
+  try {
+    const first = await firstOccurrence();
+    expect(first.loadGeneration).toBe(1);
+    expect(await select(first)).toMatchObject({ isSuccess: true });
+    expect(h.double.observe().selected).toEqual(first);
+    await h.load("urn:replacement");
+    const selectionAfterLoad = h.double.observe().selected;
+    expect(await select(first)).toMatchObject({ isSuccess: false });
+    expect(h.double.observe().selected).toEqual(selectionAfterLoad);
+    const current = await firstOccurrence();
+    expect(current.loadGeneration).toBe(2);
+    expect(await select(current)).toMatchObject({ isSuccess: true });
+    expect(h.double.observe().selected).toEqual(current);
+    expect(await select(null)).toMatchObject({ isSuccess: true });
+    expect(h.double.observe().selected).toBeNull();
   } finally {
     h.controller.dispose();
   }

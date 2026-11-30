@@ -2042,7 +2042,6 @@ export function createWebMcpToolDispatch({ webVowlController }) {
     ceiling: WEB_MCP_TOOL_RESULT_CHARACTER_CEILING,
     refuse,
   });
-  let shareLinkSequence = 0;
   const readSearchPage = createOntologySearchPager({
     ceiling: WEB_MCP_TOOL_RESULT_CHARACTER_CEILING,
     refuse,
@@ -2219,7 +2218,7 @@ export function createWebMcpToolDispatch({ webVowlController }) {
             },
           }) > WEB_MCP_TOOL_RESULT_CHARACTER_CEILING
         ) {
-          const pageToken = `share-link-${++shareLinkSequence}`;
+          const pageToken = crypto.randomUUID();
           capturedShareLinks.set(
             pageToken,
             Object.freeze({ ...controllerResult }),
