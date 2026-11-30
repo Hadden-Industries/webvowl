@@ -113,7 +113,7 @@ export function readOwned(root, path, maximum = limits.fileBytes) {
   return readFileSync(target);
 }
 
-function locateOwnedFile(root, path) {
+export function locateOwnedFile(root, path) {
   safePath(path);
   let target = root;
   let version;

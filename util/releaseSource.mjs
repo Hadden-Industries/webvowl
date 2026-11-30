@@ -1,6 +1,7 @@
 /** Read-only measurement of the source inputs owned by the production build. */
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { execFileSync } from "node:child_process";
+import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -8,7 +9,6 @@ import { parseArgs } from "node:util";
 import {
   git,
   hashOwned,
-  isInside,
   nulRecords,
   safePath,
   sha256,
@@ -25,7 +25,7 @@ const installedOrGenerated = new Set([
 const sourceEnvironmentName = /^\.env(?:\.production)?(?:\.local)?$/u;
 export const releaseSourceApproval = "WEBVOWL_APPROVED_SOURCE_SHA256";
 
-function sourcePath(path) {
+function isReleaseSourcePath(path) {
   return (
     path !== "deploy" &&
     !path.startsWith("deploy/") &&
@@ -74,61 +74,85 @@ function viteEnvironment() {
 const committedPaths = (root, revision) =>
   nulRecords(git(root, ["ls-tree", "-r", "--name-only", "-z", revision], true));
 
-/** Compare the copy tool's actual buffer with the selected committed or measured input. */
-export function createCopiedSourceCheck(repository, revision, measurement) {
-  const expected = new Map();
-  if (measurement) {
-    for (const { path, sha256: digest } of measurement.files)
-      if (digest !== null) expected.set(path, digest);
-  } else {
-    const tree = nulRecords(
-      git(repository, ["ls-tree", "-r", "-z", revision], true),
-    );
-    for (const record of tree) {
-      const separator = record.indexOf("\t");
-      const [mode, type, blob] = record.slice(0, separator).split(" ");
-      if ((mode === "100644" || mode === "100755") && type === "blob")
-        expected.set(record.slice(separator + 1), blob);
-    }
+/** Read the regular input blobs identified by the selected commit. */
+export function committedCompilerInputs(repository, revision) {
+  const files = new Map();
+  const tree = nulRecords(
+    git(repository, ["ls-tree", "-r", "-z", revision], true),
+  );
+  for (const record of tree) {
+    const separator = record.indexOf("\t");
+    const name = safePath(record.slice(separator + 1));
+    if (!isReleaseSourcePath(name)) continue;
+    const [mode, type, blob] = record.slice(0, separator).split(" ");
+    if ((mode !== "100644" && mode !== "100755") || type !== "blob")
+      throw new Error(`Non-file release source input: ${name}`);
+    files.set(name, blob);
   }
-  return (source, bytes) => {
-    if (
-      typeof source !== "string" ||
-      !isAbsolute(source) ||
-      !isInside(repository, source)
-    )
-      throw new Error(
-        "Copied source must identify the original file inside the release repository",
-      );
-    const name = safePath(relative(repository, source).split(sep).join("/"));
-    const digest = expected.get(name);
-    if (!digest)
-      throw new Error(
-        `Copied source was outside the selected release inputs: ${name}`,
-      );
-    const observed = measurement
-      ? sha256(bytes)
-      : git(
-          repository,
-          ["hash-object", "-t", "blob", "--no-filters", "--stdin"],
-          false,
-          { input: bytes },
-        ).trim();
-    if (observed !== digest)
-      throw new Error(
-        `Copied source bytes differ from the selected release input: ${name}`,
-      );
-  };
+  return files;
 }
 
 /** A clean Git status omits ignored source files and can hide flagged index entries. */
-export function allProductionInputsAreCommitted(root, revision) {
+function allProductionInputsAreCommitted(root, revision) {
   if (viteEnvironment().length) return false;
   const tracked = new Set(committedPaths(root, revision));
   if (physicalSourcePaths(root).some((path) => !tracked.has(path)))
     return false;
   return !nulRecords(git(root, ["ls-files", "-v", "-z"], true)).some((record) =>
     /^[a-zS] /u.test(record),
+  );
+}
+
+/** Return a release revision only for a checkout whose authored source matches HEAD. */
+export function cleanReleaseRevision(repository) {
+  try {
+    const revision = git(repository, ["rev-parse", "--verify", "HEAD"]).trim();
+    const root = git(repository, ["rev-parse", "--show-toplevel"]).trim();
+    if (realpathSync.native(root) !== realpathSync.native(repository))
+      return undefined;
+    const status = execFileSync(
+      "git",
+      [
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+      ],
+      {
+        cwd: repository,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      },
+    );
+    if (
+      status
+        .split("\0")
+        .every((entry) => !entry || entry.startsWith("?? deploy/")) &&
+      allProductionInputsAreCommitted(repository, revision) &&
+      revision === git(repository, ["rev-parse", "--verify", "HEAD"]).trim()
+    )
+      return revision;
+  } catch {
+    // An unavailable source identity does not prevent ordinary local builds.
+  }
+  return undefined;
+}
+
+/** Recheck the live checkout for the selected source identity at release boundaries. */
+export function matchesReleaseSource(
+  repository,
+  sourceRevision,
+  sourceInputSha256,
+) {
+  if (!sourceInputSha256)
+    return cleanReleaseRevision(repository) === sourceRevision;
+  const current = measureReleaseSource(repository);
+  return (
+    current.sourceRevision === sourceRevision &&
+    current.sourceInputSha256 === sourceInputSha256
   );
 }
 
@@ -160,7 +184,7 @@ export function measureReleaseSource(repository) {
   const buffer = Buffer.alloc(64 * 1024);
   const identities = new Set();
   const files = [...paths]
-    .filter(sourcePath)
+    .filter(isReleaseSourcePath)
     .sort()
     .map((path) => {
       const identity = safePath(path).normalize("NFC").toUpperCase();

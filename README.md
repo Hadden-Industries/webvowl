@@ -110,7 +110,7 @@ The complete check validates source and corpus storage, runs the tests, then bui
 `npm run format:check` checks formatting without writing.
 `npm run lint` runs application and Python lint, then checks Markdown and JSON.
 `npm run build` runs application formatting and lint checks before Vite writes to `deploy/`.
-`npm run build:bundle` invokes Vite directly.
+`npm run build:bundle` runs the Vite build used by CI.
 
 Use the [CI and quality check guide](docs/continuous-integration.md) to inspect scope, preview formatting, or run the same post-build JSON check as CI.
 For opt-in dependency views and affected Jest feedback, see [Dependency graphs and affected Jest tests](docs/dependency-graph-and-tests.md).
@@ -129,7 +129,10 @@ The archive is named `webvowl-<branch>-<short-sha>.zip` and contains the verifie
 The ZIP command reopens the finished archive with Python and checks every member's path, decompressed size and SHA-256 before replacing an existing ZIP.
 Retain its success output with the source identity, manifest SHA-256 and archive SHA-256 for release verification.
 Operator files stay in `deploy/`.
-Rebuild an output directory from an earlier release receipt or a development build before packaging it.
+Run `npm run build` to refresh an older release receipt or development output before packaging.
+Release builds give the app and worker compilers a private read-only copy of the selected repository inputs.
+Workspace and local-file packages resolve to their captured files according to the npm lock.
+The build uses the checkout's installed third-party dependencies and tools.
 
 #### Package an approved working tree
 
@@ -152,8 +155,8 @@ npm run zip
 
 The measurement covers the locked dependency declarations, working files and Vite environment inputs.
 Packaging checks the measurement again, and the build receipt records its digest separately from the base commit.
-The production build checks the selected source at build start and finalization.
-For static copies, it also checks the source path and original bytes Vite read against that selection.
+The production build checks the selected source at finalization.
+It also checks the original buffers received by Vite's static-copy transforms against the captured files.
 
 ### JSON quality and producer ownership
 

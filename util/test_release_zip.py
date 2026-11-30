@@ -1,8 +1,10 @@
 """Exercise the release writer, its production-build input and independent ZIP readback."""
 
+import base64
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -41,13 +43,27 @@ import { basename, join } from "node:path";
 import { build } from "vite";
 import { viteStaticCopy } from "vite-plugin-static-copy";
 import { createGeneratedAssetCleanupPlugin } from "./util/generatedAssetCleanup.mjs";
+import { buildCapturedProduction } from "./util/buildProduction.mjs";
+import { captureProductionSource } from "./util/releaseBuildSource.mjs";
 
-const [root, mode, action] = process.argv.slice(1);
+const [checkout, mode, action] = process.argv.slice(1);
+const source = mode === "production" && !["no-write", "direct"].includes(action)
+  ? await captureProductionSource(checkout)
+  : undefined;
+const root = source?.directory ?? checkout;
 const cleanup = createGeneratedAssetCleanupPlugin();
-const copyInput = join(root, "inputs/static/Review.bin");
+const copyInput = join(checkout, "inputs/static/Review.bin");
 const originalCopy = readFileSync(copyInput);
-const transientInput = join(root, "inputs/static/Local.iml");
-await build({
+const transientInput = join(checkout, "inputs/static/Local.iml");
+const compiledPaths = [
+  "index.html", "inputs/main.js", "inputs/FixtureWorker.js",
+  "inputs/worker-dependency.js", "inputs/source.css", "inputs/text.raw", "inputs/icon.svg",
+  "packages/vowl/index.js", "tooling/vendor/deepmerge/index.js",
+];
+const originalCompilerInputs = action === "compiler-aba"
+  ? compiledPaths.map((name) => [join(checkout, name), readFileSync(join(checkout, name), "utf8")])
+  : [];
+const configuration = {
   root,
   mode,
   configFile: false,
@@ -75,7 +91,26 @@ await build({
       writeBundle() {
         if (action === "fail") throw new Error("deliberate production writer failure");
         if (action === "change-source")
-          writeFileSync(join(root, "inputs/assets/theme.css"), "/* changed by concurrent editor */");
+          writeFileSync(join(checkout, "inputs/assets/theme.css"), "/* changed by concurrent editor */");
+      },
+    },
+    {
+      name: "fixture-live-source-change",
+      buildStart: {
+        order: "post",
+        sequential: true,
+        handler() {
+          for (const [path, bytes] of originalCompilerInputs)
+            writeFileSync(path, bytes.replaceAll("APPROVED_", "CHANGED_"));
+        },
+      },
+      writeBundle: {
+        order: "pre",
+        sequential: true,
+        handler() {
+          for (const [path, bytes] of originalCompilerInputs)
+            writeFileSync(path, bytes);
+        },
       },
     },
     {
@@ -99,17 +134,26 @@ await build({
           handler(bytes, source) {
             const name = basename(source);
             if (action === "copy-aba" && name === "Review.bin") {
-              if (bytes.equals(originalCopy)) throw new Error("Fixture did not copy the changed bytes");
               writeFileSync(copyInput, originalCopy);
             }
-            if (action === "copy-transient-ignored" && name === "Local.iml")
-              unlinkSync(transientInput);
+            if (action === "copy-altered-buffer" && name === "Review.bin")
+              bytes = Buffer.from("unexpected copy bytes");
             return cleanup.api.recordCopiedAsset("static/" + name, bytes, source);
           },
         },
       }],
       silent: true,
     }),
+    {
+      name: "fixture-restore-live-copy-input",
+      writeBundle: {
+        order: "post",
+        sequential: true,
+        handler() {
+          if (action === "copy-transient-ignored") unlinkSync(transientInput);
+        },
+      },
+    },
     cleanup,
   ],
   worker: {
@@ -122,13 +166,19 @@ await build({
     },
   },
   build: {
-    outDir: join(root, "deploy"),
+    outDir: join(checkout, "deploy"),
     emptyOutDir: false,
     write: action !== "no-write",
     modulePreload: false,
     rolldownOptions: { output: { entryFileNames: "js/[name].js" } },
   },
-});
+};
+try {
+  if (source) await buildCapturedProduction(source, configuration);
+  else await build(configuration);
+} finally {
+  await source?.cleanup();
+}
 """
 
 ZIP_ENTRY_POINT = """
@@ -389,6 +439,195 @@ class ReleaseZipTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Verified production build required", result.stderr)
 
+    def test_production_compiles_captured_app_worker_and_assets_during_live_source_edits(
+        self,
+    ):
+        inputs = {
+            "index.html": (
+                "<!doctype html><title>APPROVED_HTML</title>"
+                '<link rel="stylesheet" href="/inputs/source.css">'
+                '<script type="module" src="/inputs/main.js"></script>'
+            ),
+            "inputs/main.js": """
+import raw from "./text.raw?raw";
+import { workspace } from "vowl";
+import { vendor } from "deepmerge";
+globalThis.fixture = ["APPROVED_APP", raw, workspace, vendor];
+globalThis.fixtureWorker = new Worker(new URL("./FixtureWorker.js", import.meta.url), { type: "module" });
+""",
+            "inputs/FixtureWorker.js": """
+self.onmessage = async () => self.postMessage(["APPROVED_WORKER", (await import("./worker-dependency.js")).message]);
+""",
+            "inputs/worker-dependency.js": """
+import { workspace } from "vowl";
+import { vendor } from "deepmerge";
+export const message = ["APPROVED_LAZY", workspace, vendor];
+""",
+            "inputs/source.css": 'html { --marker: APPROVED_CSS; background: url("./icon.svg"); }',
+            "inputs/text.raw": "APPROVED_RAW",
+            "inputs/icon.svg": '<svg xmlns="http://www.w3.org/2000/svg"><text>APPROVED_ASSET</text></svg>',
+            "packages/vowl/index.js": 'export const workspace = "APPROVED_WORKSPACE";',
+            "tooling/vendor/deepmerge/index.js": 'export const vendor = "APPROVED_VENDOR";',
+        }
+        for path, contents in inputs.items():
+            target = self.checkout / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(contents.encode("utf-8"))
+        self.prepare_compiler_installation()
+        self.commit("select reviewed compiler inputs")
+        for measured in [False, True]:
+            with self.subTest(measured=measured):
+                if measured:
+                    inputs["inputs/main.js"] = inputs["inputs/main.js"].replace(
+                        '"APPROVED_APP"', '"APPROVED_APP_MEASURED"'
+                    )
+                    (self.checkout / "inputs/main.js").write_bytes(
+                        inputs["inputs/main.js"].encode("utf-8")
+                    )
+                    self.env["WEBVOWL_APPROVED_SOURCE_SHA256"] = self.measure_source()[
+                        "sourceInputSha256"
+                    ]
+                self.build(action="compiler-aba")
+                for path, contents in inputs.items():
+                    self.assertEqual(
+                        (self.checkout / path).read_bytes(), contents.encode("utf-8")
+                    )
+                result = self.package()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                published = json.loads(result.stdout)
+                self.assertEqual("sourceInputSha256" in published, measured)
+                output = Path(published["outputPath"])
+                with zipfile.ZipFile(output) as archive:
+                    payload = b"\n".join(
+                        archive.read(info) for info in archive.infolist()
+                    )
+                    for member in [
+                        "js/index.js",
+                        "assets/workers/worker-dependency.js",
+                    ]:
+                        member_bytes = archive.read(f"webvowl/{member}")
+                        self.assertIn(b"APPROVED_WORKSPACE", member_bytes)
+                        self.assertIn(b"APPROVED_VENDOR", member_bytes)
+                    if measured:
+                        self.assertIn(
+                            b"APPROVED_APP_MEASURED",
+                            archive.read("webvowl/js/index.js"),
+                        )
+                inline_assets = re.findall(
+                    rb"data:image/svg\+xml;base64,([A-Za-z0-9+/=]+)", payload
+                )
+                self.assertEqual(len(inline_assets), 1)
+                payload += base64.b64decode(inline_assets[0], validate=True)
+                for marker in [
+                    "HTML",
+                    "APP",
+                    "WORKER",
+                    "LAZY",
+                    "CSS",
+                    "RAW",
+                    "ASSET",
+                    "WORKSPACE",
+                    "VENDOR",
+                ]:
+                    with self.subTest(input=marker):
+                        self.assertIn(f"APPROVED_{marker}".encode("ascii"), payload)
+                        self.assertNotIn(f"CHANGED_{marker}".encode("ascii"), payload)
+
+        old_zip = output.read_bytes()
+        wrong_link = self.node(
+            "--input-type=module",
+            "--eval",
+            """
+import { rmdirSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+const root = process.argv[1];
+const link = join(root, "node_modules", "vowl");
+if (process.platform === "win32") rmdirSync(link);
+else (await import("node:fs")).unlinkSync(link);
+symlinkSync(join(root, "tooling/vendor/deepmerge"), link, process.platform === "win32" ? "junction" : "dir");
+""",
+            "--",
+            str(self.checkout),
+        )
+        self.assertEqual(wrong_link.returncode, 0, wrong_link.stderr)
+        refused = self.build_result()
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(
+            "Compiler package link differs from the captured lock", refused.stderr
+        )
+        self.assertEqual(output.read_bytes(), old_zip)
+        self.assertEqual(list(self.stage_parent.iterdir()), [])
+
+    def prepare_compiler_installation(self):
+        manifest = {
+            "name": "fixture",
+            "version": "1.0.0",
+            "type": "module",
+            "workspaces": ["packages/vowl"],
+            "dependencies": {"deepmerge": "file:tooling/vendor/deepmerge"},
+        }
+        packages = {
+            "packages/vowl": {
+                "name": "vowl",
+                "version": "1.0.0",
+                "type": "module",
+                "exports": "./index.js",
+            },
+            "tooling/vendor/deepmerge": {
+                "name": "vendored-deepmerge",
+                "version": "1.0.0",
+                "type": "module",
+                "exports": "./index.js",
+            },
+        }
+        lock = {
+            "lockfileVersion": 3,
+            "packages": {
+                "": manifest,
+                **packages,
+                "node_modules/vowl": {"resolved": "packages/vowl", "link": True},
+                "node_modules/deepmerge": {
+                    "resolved": "tooling/vendor/deepmerge",
+                    "link": True,
+                },
+            },
+        }
+        for name, data in {
+            "package.json": manifest,
+            "package-lock.json": lock,
+            **{f"{path}/package.json": package for path, package in packages.items()},
+        }.items():
+            (self.checkout / name).write_text(json.dumps(data), encoding="utf-8")
+        self.git("add", "package.json", "package-lock.json", "packages", "tooling")
+        linked = self.node(
+            "--input-type=module",
+            "--eval",
+            """
+import { mkdirSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+const root = process.argv[1];
+mkdirSync(join(root, "node_modules"));
+for (const [name, target] of [["vowl", "packages/vowl"], ["deepmerge", "tooling/vendor/deepmerge"]])
+  symlinkSync(join(root, target), join(root, "node_modules", name), process.platform === "win32" ? "junction" : "dir");
+""",
+            "--",
+            str(self.checkout),
+        )
+        self.assertEqual(linked.returncode, 0, linked.stderr)
+
+    def test_direct_production_build_keeps_local_output_without_release_provenance(
+        self,
+    ):
+        archive = self.accepted_zip()
+        previous = archive.read_bytes()
+        self.build(action="direct")
+        self.assertEqual(
+            (self.deploy / "index.html").read_bytes(), PUBLIC_PAYLOAD["index.html"]
+        )
+        self.assert_package_refusal(
+            archive, previous, "Verified production build required"
+        )
+
     def test_dirty_build_keeps_local_output_and_cannot_certify_it(self):
         path = self.accepted_zip()
         previous_bytes = path.read_bytes()
@@ -470,17 +709,18 @@ class ReleaseZipTests(unittest.TestCase):
                     result = self.build_result(action=action)
                     self.assertEqual(copied.read_bytes(), approved)
                     self.assertFalse(transient.exists())
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("Copied source", result.stderr)
+                    self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(archive.read_bytes(), prior)
                     self.assertFalse((self.deploy / "static/Local.iml").exists())
-            self.build()
-            result = self.package()
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assert_archive_payload(
-                archive, PUBLIC_PAYLOAD | {"static/Review.bin": approved}
-            )
-            prior = archive.read_bytes()
+                    self.assertEqual(self.package().returncode, 0)
+                    self.assert_archive_payload(
+                        archive, PUBLIC_PAYLOAD | {"static/Review.bin": approved}
+                    )
+                    prior = archive.read_bytes()
+            result = self.build_result(action="copy-altered-buffer")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Copied source differs", result.stderr)
+            self.assertEqual(archive.read_bytes(), prior)
 
     def test_clean_and_measured_build_receipts_use_native_json_presentation(self):
         receipt = self.deploy / RELEASE_RECEIPT
@@ -514,14 +754,14 @@ process.stdout.write(await formatJsonSource(source));
     def test_older_build_receipts_keep_ownership_and_require_a_new_build(self):
         archive = self.accepted_zip()
         receipt = self.deploy / RELEASE_RECEIPT
-        for old_schema in [1, 2]:
+        for old_schema in [1, 2, 3]:
             if old_schema == 2:
                 self.env["WEBVOWL_APPROVED_SOURCE_SHA256"] = self.measure_source()[
                     "sourceInputSha256"
                 ]
                 self.build()
             current = json.loads(receipt.read_bytes())
-            self.assertEqual(current["schemaVersion"], 3)
+            self.assertEqual(current["schemaVersion"], 4)
             previous_archive = archive.read_bytes()
             receipt.write_text(
                 json.dumps(current | {"schemaVersion": old_schema}), encoding="utf-8"
@@ -530,7 +770,7 @@ process.stdout.write(await formatJsonSource(source));
                 archive, previous_archive, "Verified production build required"
             )
             self.build()
-            self.assertEqual(json.loads(receipt.read_bytes())["schemaVersion"], 3)
+            self.assertEqual(json.loads(receipt.read_bytes())["schemaVersion"], 4)
             self.assertEqual(self.package().returncode, 0)
             self.assert_archive_payload(archive)
 

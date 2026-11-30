@@ -15,17 +15,16 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve, win32 } from "node:path";
 
-import {
-  allProductionInputsAreCommitted,
-  createCopiedSourceCheck,
-  measureReleaseSource,
-  releaseSourceApproval,
-} from "./releaseSource.mjs";
+import { isInside } from "./dependency-graph.mjs";
+import { isCapturedProductionSource } from "./releaseBuildSource.mjs";
+import { matchesReleaseSource } from "./releaseSource.mjs";
 
 export const GENERATED_ASSET_MANIFEST = ".vite/webvowl-generated-assets.json";
 const legacyManifestName = ".vite/webvowl-generated-js.json";
 const buildAttemptName = ".vite/webvowl-build-attempt";
 const productionReleaseName = ".vite/webvowl-production-release.json";
+const productionReceiptVersion = 4;
+export const GENERATED_ASSET_CLEANUP_PLUGIN = "webvowl-generated-asset-cleanup";
 const legacyJavaScript = /^(?:js|assets)\/[A-Za-z0-9._~-]+\.js$/u;
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const validHash = (value) =>
@@ -51,7 +50,8 @@ function productionReceipt(bytes) {
   const recognized =
     (version === 1 && clean) ||
     (version === 2 && measured) ||
-    (version === 3 && (clean || measured));
+    ((version === 3 || version === productionReceiptVersion) &&
+      (clean || measured));
   return recognized &&
     receipt.mode === "production" &&
     validBuildAttempt(receipt.buildAttempt) &&
@@ -143,67 +143,6 @@ function gitRoot(directory) {
   } catch {
     return undefined;
   }
-}
-
-function cleanRevision(repository) {
-  try {
-    const revision = git(repository, "rev-parse", "--verify", "HEAD");
-    const status = git(
-      repository,
-      "status",
-      "--porcelain=v1",
-      "-z",
-      "--untracked-files=normal",
-      "--ignore-submodules=none",
-    );
-    // Local files retained under deploy are output. Tracked edits still affect source identity.
-    if (
-      status
-        .split("\0")
-        .every((entry) => !entry || entry.startsWith("?? deploy/")) &&
-      allProductionInputsAreCommitted(repository, revision) &&
-      revision === git(repository, "rev-parse", "--verify", "HEAD")
-    )
-      return revision;
-  } catch {
-    // An unavailable source identity does not prevent ordinary local builds.
-  }
-  return undefined;
-}
-
-function matchesReleaseSource(repository, sourceRevision, sourceInputSha256) {
-  if (!sourceInputSha256) return cleanRevision(repository) === sourceRevision;
-  const current = measureReleaseSource(repository);
-  return (
-    current.sourceRevision === sourceRevision &&
-    current.sourceInputSha256 === sourceInputSha256
-  );
-}
-
-function usesReleaseConfiguration(repository, configuration) {
-  const path = join(repository, "vite.config.mjs");
-  if (!info(path)) return true;
-  const inline = configuration.inlineConfig;
-  const cliOptions = new Set([
-    "mode",
-    "configFile",
-    "configLoader",
-    "logLevel",
-    "clearScreen",
-  ]);
-  // Vite creates these empty option records even without command-line overrides.
-  const optionRecords = new Set(["build", "worker", "optimizeDeps"]);
-  // The checked-in Vite configuration owns public membership as well as build mode.
-  return (
-    resolve(configuration.configFile ?? "") === path &&
-    Object.entries(inline ?? {}).every(
-      ([name, value]) =>
-        value === undefined ||
-        cliOptions.has(name) ||
-        (optionRecords.has(name) &&
-          Object.values(value).every((option) => option === undefined)),
-    )
-  );
 }
 
 function ensureControlDirectory(outputDirectory, name) {
@@ -355,7 +294,7 @@ export function readProductionBuild(repository) {
   const receipt = productionReceipt(receiptBytes);
   const manifestSha256 = sha256(manifestBytes);
   if (
-    receipt?.schemaVersion !== 3 ||
+    receipt?.schemaVersion !== productionReceiptVersion ||
     receipt.buildAttempt !== attempt.toString() ||
     receipt.manifestSha256 !== manifestSha256
   )
@@ -398,15 +337,19 @@ export function readProductionBuild(repository) {
  */
 export function createGeneratedAssetCleanupPlugin({
   manifestName = GENERATED_ASSET_MANIFEST,
+  productionSource,
 } = {}) {
   outputPath(manifestName);
+  if (
+    productionSource !== undefined &&
+    !isCapturedProductionSource(productionSource)
+  )
+    throw new Error(
+      "A production build requires a verified compiler source capture",
+    );
   let configuration;
   let outputDirectory;
   let buildAttempt;
-  let releaseRepository;
-  let sourceRevision;
-  let sourceInputSha256;
-  let checkCopiedSource;
   let enabled = false;
   let active = false;
   let wroteBundle = false;
@@ -470,13 +413,13 @@ export function createGeneratedAssetCleanupPlugin({
   }
 
   return {
-    name: "webvowl-generated-asset-cleanup",
+    name: GENERATED_ASSET_CLEANUP_PLUGIN,
     apply: "build",
     api: {
       /** Record the copy producer's source path and original buffer before its write. */
       recordCopiedAsset(name, bytes, source) {
         if (active && enabled) {
-          checkCopiedSource?.(source, bytes);
+          productionSource?.verifyCopy(source, bytes);
           record(name, bytes);
         }
         return bytes;
@@ -489,6 +432,22 @@ export function createGeneratedAssetCleanupPlugin({
         resolved.build.outDir,
       );
       enabled = resolved.build.write !== false;
+      if (
+        productionSource &&
+        (!enabled ||
+          manifestName !== GENERATED_ASSET_MANIFEST ||
+          resolved.command !== "build" ||
+          resolved.mode !== "production" ||
+          !resolved.isProduction ||
+          resolved.build.watch ||
+          resolved.build.ssr ||
+          resolved.build.lib ||
+          outputDirectory !== join(productionSource.repository, "deploy") ||
+          !isInside(productionSource.directory, resolved.root))
+      )
+        throw new Error(
+          "Captured production build resolved unexpected Vite options",
+        );
     },
     buildStart() {
       active = true;
@@ -501,61 +460,21 @@ export function createGeneratedAssetCleanupPlugin({
       previousBytes = undefined;
       legacyBytes = undefined;
       buildAttempt = undefined;
-      releaseRepository = undefined;
-      sourceRevision = undefined;
-      sourceInputSha256 = undefined;
-      checkCopiedSource = undefined;
       if (!enabled) return;
       if (
         configuration.command === "build" &&
         basename(outputDirectory) === "deploy"
       ) {
-        const repository = gitRoot(configuration.root);
-        if (repository && outputDirectory === join(repository, "deploy"))
-          releaseRepository = repository;
-        if (releaseRepository || control(outputDirectory, buildAttemptName)) {
+        const repository =
+          productionSource?.repository ?? gitRoot(configuration.root);
+        const ordinaryOutput =
+          repository && outputDirectory === join(repository, "deploy");
+        if (ordinaryOutput || control(outputDirectory, buildAttemptName)) {
           assertOwnedBuildControl(outputDirectory, productionReleaseName);
           // An attempt stays distinct even when two builds produce identical manifests.
           // A competing or failed build cannot resume the old production receipt.
           buildAttempt = randomUUID();
           writeBuildControl(outputDirectory, buildAttemptName, buildAttempt);
-        }
-        if (
-          releaseRepository &&
-          manifestName === GENERATED_ASSET_MANIFEST &&
-          configuration.mode === "production" &&
-          configuration.isProduction &&
-          !configuration.build.watch &&
-          !configuration.build.ssr &&
-          !configuration.build.lib &&
-          usesReleaseConfiguration(releaseRepository, configuration)
-        ) {
-          const approved = process.env[releaseSourceApproval];
-          if (approved === undefined) {
-            sourceRevision = cleanRevision(releaseRepository);
-            if (sourceRevision)
-              checkCopiedSource = createCopiedSourceCheck(
-                releaseRepository,
-                sourceRevision,
-              );
-          } else {
-            if (!validHash(approved))
-              throw new Error(
-                `${releaseSourceApproval} must be a lowercase SHA-256 digest`,
-              );
-            const measured = measureReleaseSource(releaseRepository);
-            if (approved !== measured.sourceInputSha256)
-              throw new Error(
-                "Approved release source digest does not match the current source",
-              );
-            sourceRevision = measured.sourceRevision;
-            sourceInputSha256 = measured.sourceInputSha256;
-            checkCopiedSource = createCopiedSourceCheck(
-              releaseRepository,
-              sourceRevision,
-              measured,
-            );
-          }
         }
       }
       identity = pathIdentity(outputDirectory);
@@ -610,17 +529,7 @@ export function createGeneratedAssetCleanupPlugin({
       handler(error) {
         active = false;
         if (error || !outputDirectory || !wroteBundle) return;
-        if (
-          sourceInputSha256 &&
-          !matchesReleaseSource(
-            releaseRepository,
-            sourceRevision,
-            sourceInputSha256,
-          )
-        )
-          throw new Error(
-            "Approved release source changed during the production build",
-          );
+        productionSource?.assertCurrent();
         if (
           buildAttempt &&
           control(outputDirectory, buildAttemptName)?.toString() !==
@@ -729,22 +638,17 @@ export function createGeneratedAssetCleanupPlugin({
             warn("Preserved redirected legacy generated JavaScript manifest");
           }
         }
-        if (
-          sourceRevision &&
-          (sourceInputSha256 ||
-            sourceRevision === cleanRevision(releaseRepository)) &&
-          manifest.files.includes("index.html")
-        ) {
+        if (productionSource && manifest.files.includes("index.html")) {
           writeBuildControl(
             outputDirectory,
             productionReleaseName,
             JSON.stringify(
               {
-                schemaVersion: 3,
+                schemaVersion: productionReceiptVersion,
                 mode: configuration.mode,
                 buildAttempt,
-                sourceRevision,
-                sourceInputSha256,
+                sourceRevision: productionSource.sourceRevision,
+                sourceInputSha256: productionSource.sourceInputSha256,
                 manifestSha256: sha256(manifestBytes),
               },
               null,
