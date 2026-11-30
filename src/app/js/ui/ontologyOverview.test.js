@@ -1,5 +1,6 @@
 import { expect, jest, test } from "@jest/globals";
 import { createOntologyOverview } from "./ontologyOverview.js";
+import { createOntologyMenu } from "../menu/ontologyMenu.js";
 
 function fixture() {
   const elements = new Map();
@@ -91,13 +92,18 @@ function fixture() {
     },
     refreshOntologySource: jest.fn(async () => {}),
     applyOntologySourceUpdate: jest.fn(async () => {}),
+    loadOntology: jest.fn(async () => {}),
   };
+  const menu = createOntologyMenu({
+    documentObject: doc,
+    webVowlController: controller,
+  });
   const overview = createOntologyOverview({
     controller,
     documentObject: doc,
     hideNavigationMenus: jest.fn(),
     openFacts: jest.fn(),
-    reloadSource: jest.fn(),
+    reloadSource: menu.reloadOntologySource,
   });
   const publish = (next, fields = ["source"]) => {
     state = next;
@@ -123,6 +129,31 @@ test("Overview focuses its heading and returns focus to the Ontology menu button
   expect(h.doc.activeElement).toBe(h.get("ontology-menu-open"));
   h.overview.dispose();
   expect(h.unsubscribe).toHaveBeenCalledTimes(1);
+});
+
+test("Overview reloads a readable remote source with a fresh parse even when its view has no cache-reuse flag", () => {
+  const h = fixture();
+  try {
+    h.publish({ ...h.state, hasReusedCachedVisualization: false });
+    const reload = h.get("ontology-overview-reload");
+    expect(reload.disabled).toBe(false);
+    h.get("ontology-overview-open").dispatchEvent(new Event("click"));
+    reload.dispatchEvent(new Event("click"));
+    expect(h.get("ontology-overview-dialog").open).toBe(false);
+    expect(h.controller.loadOntology).toHaveBeenCalledWith({
+      source: {
+        kind: "ontology-document-iri",
+        documentIri: h.state.source.identity,
+      },
+      reuseCachedOntology: false,
+    });
+    h.publish({ ...h.state, status: "loading" }, ["status"]);
+    expect(reload.disabled).toBe(true);
+    h.publish({ ...h.state, source: { kind: "ontology-bytes" } });
+    expect(reload.disabled).toBe(true);
+  } finally {
+    h.overview.dispose();
+  }
 });
 
 test("status changes keep expanded technical details and a focused document link intact", () => {

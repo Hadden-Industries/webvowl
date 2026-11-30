@@ -6,6 +6,15 @@ import { createCanonicalVowlWorkerClient } from "./canonicalVowlWorkerClient.js"
 import { jest } from "@jest/globals";
 import { createValidatedOwlResultCache } from "./validatedOwlResultCache.js";
 import { createOwnedWorkerResult } from "./canonicalVowlWorkerResultOwnership.js";
+import { WEB_MCP_TOOL_DEFINITIONS } from "../webmcp/webMcpToolContracts.js";
+import { registerWebMcpTools } from "../webmcp/webMcpAdapter.js";
+import { createCanonicalVowlDocumentSession } from "./canonicalVowlDocumentSession.js";
+import { createCanonicalVowlSourceAcquisition } from "./canonicalVowlSourceAcquisition.js";
+import { createCanonicalWebVowlController } from "./canonicalWebVowlController.js";
+import {
+  createCanonicalRenderedGraphRuntimeDouble,
+  deferred,
+} from "../../test/canonicalRenderedGraphRuntimeDouble.js";
 
 const clone = structuredClone;
 // Node's native clone originates outside Jest's VM. Native browser delivery
@@ -57,9 +66,23 @@ const imported = () => ({
   bytes: source("ChildA"),
 });
 
+test("the public reuse option describes the parse-result and acquisition decisions", () => {
+  const load = WEB_MCP_TOOL_DEFINITIONS.find(
+    ({ name }) => name === "load_ontology",
+  );
+  const { description, type } = load.inputSchema.properties.reuseCachedOntology;
+  expect(type).toBe("boolean");
+  expect(description).toMatch(/Omission and true permit reuse/u);
+  expect(description).toMatch(/False forces a fresh parse/u);
+  expect(description).toMatch(
+    /Every value uses the configured acquisition policy/u,
+  );
+});
+
 /** Real producer operations behind native synchronous independent message serialization. */
 function harness() {
   const workers = [];
+  const owlParses = [];
   class Worker {
     constructor() {
       this.pending = new Map();
@@ -91,6 +114,9 @@ function harness() {
       }
       if (data.type !== "run") {
         return;
+      }
+      if (data.request.operation === "open-owl-model") {
+        owlParses.push(data.request.documentIri);
       }
       const context = {
         requestId: data.requestId,
@@ -151,7 +177,7 @@ function harness() {
       return worker;
     },
   });
-  return { client, workers };
+  return { client, workers, owlParses };
 }
 function run(
   h,
@@ -167,6 +193,191 @@ function run(
     ...options,
   });
 }
+
+/** Real page registration, dispatch, controller, worker client and producer behind a controlled byte source. */
+async function registerReusePage(acquire) {
+  const { client, owlParses } = harness();
+  const session = createCanonicalVowlDocumentSession({ workerClient: client });
+  const controller = createCanonicalWebVowlController({
+    documentSession: session,
+    renderedGraphRuntime: createCanonicalRenderedGraphRuntimeDouble().runtime,
+    sourceAcquisition: createCanonicalVowlSourceAcquisition({
+      cache: { enabled: true, createClient: () => ({ acquire }) },
+      resolver: {
+        loadBytes() {
+          throw new Error(
+            "The fixture expects the configured acquisition path.",
+          );
+        },
+      },
+    }),
+    waitForDocumentFonts: async () => {},
+    waitForBrowserPaint: async () => {},
+    visualizationArtifactService: { dispose() {} },
+  });
+  const tools = new Map();
+  const windowObject = {};
+  windowObject.top = windowObject;
+  const registration = registerWebMcpTools({
+    controller,
+    windowObject,
+    documentObject: {
+      modelContext: {
+        registerTool(definition) {
+          tools.set(definition.name, definition);
+        },
+      },
+    },
+  });
+  await registration.whenRegistered;
+  expect(registration.isAvailable).toBe(true);
+  return {
+    controller,
+    session,
+    owlParses,
+    load(options, callOptions) {
+      return tools.get("load_ontology").execute(
+        {
+          source: { kind: "ontology-document-iri", documentIri: rootIri },
+          ...options,
+        },
+        callOptions,
+      );
+    },
+    dispose() {
+      registration.dispose();
+      controller.dispose();
+    },
+  };
+}
+
+test("registered loads verify bytes for every choice and reuse only an eligible parse in the current client", async () => {
+  const acquisitions = [];
+  let root = rootBytes.slice();
+  let child = source("ChildA");
+  let failRoot = false;
+  let pendingChild;
+  async function acquire(documentIri, { signal }) {
+    acquisitions.push(documentIri);
+    if (documentIri === rootIri) {
+      if (failRoot) {
+        throw new Error("Fixture root unavailable");
+      }
+      return { bytes: root.slice(), documentIri };
+    }
+    expect(documentIri).toBe(childIri);
+    if (pendingChild) {
+      pendingChild.started.resolve(signal);
+      await pendingChild.release.promise;
+    }
+    return { bytes: child.slice(), documentIri };
+  }
+  function expectAccepted(page, rootClass, childClass) {
+    const { inspection, checkpoint } = page.session.snapshot();
+    expect(
+      inspection.records.subjects
+        .map(({ iri }) => iri)
+        .filter(
+          (iri) =>
+            iri.startsWith(`${rootIri}#`) || iri.startsWith(`${childIri}#`),
+        )
+        .sort(),
+    ).toEqual([`${rootIri}#${rootClass}`, `${childIri}#${childClass}`].sort());
+    const iris = new Map(
+      inspection.documents.map(({ id, documentIri }) => [id, documentIri]),
+    );
+    expect(
+      new Map(
+        checkpoint.source.sources.map(({ document, bytes }) => [
+          iris.get(document),
+          bytes,
+        ]),
+      ),
+    ).toEqual(
+      new Map([
+        [rootIri, root],
+        [childIri, child],
+      ]),
+    );
+  }
+  async function open(page, choice, parseCount, rootClass, childClass) {
+    expect(await page.load(choice)).toMatchObject({ isSuccess: true });
+    // The graph can be presented before its completed worker result is eligible for reuse.
+    const { controller } = page;
+    if (controller.getState().nodeCountStatus.orderingStatus === "preparing") {
+      await new Promise((resolve) => {
+        const unsubscribe = controller.subscribeToState(
+          ({ nodeCountStatus }) => {
+            if (nodeCountStatus.orderingStatus !== "preparing") {
+              unsubscribe();
+              resolve();
+            }
+          },
+        );
+      });
+    }
+    expect(controller.getState().nodeCountStatus.orderingStatus).not.toBe(
+      "failed",
+    );
+    expect(acquisitions.splice(0)).toEqual([rootIri, childIri]);
+    expect(page.owlParses).toEqual(new Array(parseCount).fill(rootIri));
+    expectAccepted(page, rootClass, childClass);
+  }
+
+  const page = await registerReusePage(acquire);
+  try {
+    await open(page, {}, 1, "RootA", "ChildA");
+    await open(page, {}, 1, "RootA", "ChildA");
+    await open(page, { reuseCachedOntology: true }, 1, "RootA", "ChildA");
+    await open(page, { reuseCachedOntology: false }, 2, "RootA", "ChildA");
+
+    root = encoder.encode(
+      new TextDecoder().decode(rootBytes).replace("RootA", "RootB"),
+    );
+    expect(root).toHaveLength(rootBytes.length);
+    await open(page, { reuseCachedOntology: true }, 3, "RootB", "ChildA");
+    const originalChildLength = child.length;
+    child = source("ChildB");
+    expect(child).toHaveLength(originalChildLength);
+    await open(page, {}, 4, "RootB", "ChildB");
+    const accepted = page.session.identity();
+
+    failRoot = true;
+    expect(await page.load({})).toMatchObject({ isSuccess: false });
+    expect(acquisitions.splice(0)).toEqual([rootIri]);
+    expect(page.owlParses).toHaveLength(4);
+    expect(page.session.identity()).toEqual(accepted);
+    expectAccepted(page, "RootB", "ChildB");
+    failRoot = false;
+
+    const gate = { started: deferred(), release: deferred() };
+    pendingChild = gate;
+    const abort = new AbortController();
+    const pending = page.load({}, { signal: abort.signal });
+    try {
+      const importSignal = await gate.started.promise;
+      abort.abort();
+      expect(await pending).toMatchObject({ isSuccess: false });
+      expect(importSignal.aborted).toBe(true);
+      expect(acquisitions.splice(0)).toEqual([rootIri, childIri]);
+      expect(page.owlParses).toHaveLength(4);
+      expect(page.session.identity()).toEqual(accepted);
+      expectAccepted(page, "RootB", "ChildB");
+    } finally {
+      pendingChild = undefined;
+      gate.release.resolve();
+    }
+    await open(page, { reuseCachedOntology: true }, 4, "RootB", "ChildB");
+  } finally {
+    page.dispose();
+  }
+  const newPage = await registerReusePage(acquire);
+  try {
+    await open(newPage, { reuseCachedOntology: true }, 1, "RootB", "ChildB");
+  } finally {
+    newPage.dispose();
+  }
+});
 
 test("a warm result is privately owned and rechecks every imported byte before reuse", async () => {
   const h = harness();

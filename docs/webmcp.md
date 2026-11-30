@@ -41,6 +41,15 @@ Turtle export uses the existing generator; this integration does not certify or 
   A location using any other scheme, or carrying credentials, is refused.
   Human users can still choose or drop a local file; WebMCP has no filesystem-path access.
 
+### Reuse an OWL parse result
+
+For `load_ontology`, omitting `reuseCachedOntology` or passing `true` lets this page reuse an eligible OWL parse result after the loader checks the current root and import bytes, source identities and applicable limits.
+Passing `false` forces a fresh OWL parse.
+Every choice uses the operator's acquisition policy, including any configured provider cache.
+The page's worker client retains one eligible completed result, and a new client starts without one.
+
+Both **Reload source**, shown for a cached remote visualization, and **Reload original source**, available in **Ontology overview** for a readable remote source, request a fresh parse.
+
 ## Privacy and exported files
 
 Parsing takes place in the browser, and the bytes of a local file or supplied root text stay there.
