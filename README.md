@@ -131,7 +131,9 @@ Retain its success output with the source identity and the SHA-256 digests for t
 Operator files stay in `deploy/`.
 Run `npm run build` to refresh an older release receipt or development output before packaging.
 Release builds give the app and worker compilers a private read-only copy of the selected repository inputs.
-The production entry loads the Vite configuration from that same copy.
+Start the release entry from the prepared checkout with the selected Node.js toolchain.
+After capture, Vite loads the project configuration and generated asset owner from that copy.
+The running entry publishes the receipt after the captured build completes.
 Workspace and local-file packages resolve to their captured files according to the npm lock.
 The build uses the checkout's installed third-party dependencies and tools.
 

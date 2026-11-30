@@ -1,19 +1,59 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import {
+  closeSync,
+  openSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
+import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { captureProductionSource } from "./releaseBuildSource.mjs";
 
 const script = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(script), "..");
-const admittedOwners = new WeakMap();
 let buildActive = false;
 
-/** The ownership plugin can read its own active admission. Only this entry creates one. */
-export function productionAdmission(owner) {
-  return admittedOwners.get(owner);
+async function publishReceipt(source, completedOutput, signal) {
+  signal.throwIfAborted();
+  const { buildAttempt, manifestSha256 } = completedOutput();
+  const receipt = {
+    schemaVersion: 5,
+    mode: "production",
+    buildAttempt,
+    sourceRevision: source.sourceRevision,
+    sourceInputSha256: source.sourceInputSha256,
+    compilerInputSha256: source.compilerInputSha256,
+    manifestSha256,
+  };
+  const path = join(
+    source.repository,
+    "deploy",
+    ".vite",
+    "webvowl-production-release.json",
+  );
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  const file = openSync(temporary, "wx", 0o600);
+  try {
+    try {
+      writeFileSync(file, JSON.stringify(receipt, null, 2) + "\n");
+    } finally {
+      closeSync(file);
+    }
+    await setImmediate();
+    signal.throwIfAborted();
+    source.assertCurrent();
+    completedOutput();
+    signal.throwIfAborted();
+    renameSync(temporary, path);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }
 
 function sourceBoundary(source, signal) {
@@ -46,61 +86,51 @@ function sourceBoundary(source, signal) {
 }
 
 async function buildCapturedVite(source, configuration, signal) {
-  const { createGeneratedAssetCleanupPlugin, GENERATED_ASSET_CLEANUP_PLUGIN } =
-    await import("./generatedAssetCleanup.mjs");
   const plugins = (configuration.plugins ?? []).flat(Infinity);
-  const configuredOwner = plugins.find(
-    (plugin) => plugin?.name === GENERATED_ASSET_CLEANUP_PLUGIN,
+  const owners = plugins.filter(
+    (plugin) => plugin?.name === "webvowl-generated-asset-cleanup",
   );
-  if (typeof configuredOwner?.api?.recordCopiedAsset !== "function")
-    throw new Error("Missing production build ownership plugin");
-  const owner = createGeneratedAssetCleanupPlugin();
-  // The captured configuration's copy callbacks retain its original owner object.
-  // Rebind their existing recorder to the same owner that receives bundle hooks.
-  configuredOwner.api.recordCopiedAsset = owner.api.recordCopiedAsset;
+  if (
+    owners.length !== 1 ||
+    typeof owners[0].api?.observeCapturedBuild !== "function"
+  )
+    throw new Error(
+      "Captured Vite configuration requires one generated asset owner",
+    );
+  const completedOutput = owners[0].api.observeCapturedBuild(source, signal);
   const worker = configuration.worker ?? {};
   const assetInlining = configuration.build?.assetsInlineLimit;
   const observeAssets =
     assetInlining === undefined || typeof assetInlining === "function";
   const { build } = await import("vite");
   signal.throwIfAborted();
-  admittedOwners.set(owner, Object.freeze({ source, signal }));
-  try {
-    await build({
-      ...configuration,
-      root: resolve(source.directory, configuration.root ?? "."),
-      mode: "production",
-      configFile: false,
-      plugins: [
+  await build({
+    ...configuration,
+    root: resolve(source.directory, configuration.root ?? "."),
+    mode: "production",
+    configFile: false,
+    plugins: [sourceBoundary(source, signal), ...plugins],
+    worker: {
+      ...worker,
+      plugins: () => [
         sourceBoundary(source, signal),
-        ...plugins.map((plugin) =>
-          plugin === configuredOwner ? owner : plugin,
-        ),
+        ...(worker.plugins?.() ?? []),
       ],
-      worker: {
-        ...worker,
-        plugins: () => [
-          sourceBoundary(source, signal),
-          ...(worker.plugins?.() ?? []),
-        ],
-      },
-      build: {
-        ...configuration.build,
-        ...(observeAssets
-          ? {
-              assetsInlineLimit(file, bytes) {
-                source.verifyCompilerAsset(file, bytes);
-                return assetInlining?.(file, bytes);
-              },
-            }
-          : {}),
-        outDir: join(source.repository, "deploy"),
-      },
-    });
-    await owner.api.publishCapturedRelease();
-  } finally {
-    admittedOwners.delete(owner);
-  }
+    },
+    build: {
+      ...configuration.build,
+      ...(observeAssets
+        ? {
+            assetsInlineLimit(file, bytes) {
+              source.verifyCompilerAsset(file, bytes);
+              return assetInlining?.(file, bytes);
+            },
+          }
+        : {}),
+      outDir: join(source.repository, "deploy"),
+    },
+  });
+  await publishReceipt(source, completedOutput, signal);
 }
 
 function isOrdinaryProduction(args) {
@@ -173,8 +203,17 @@ export async function buildCapturedProduction(repository, options = {}) {
       source.directory,
     );
     if (!loaded) throw new Error("Missing captured Vite configuration");
-    for (const dependency of loaded.dependencies)
-      source.assertCompilerInput(dependency);
+    const inputs = loaded.dependencies.map((dependency) =>
+      source.assertCompilerInput(dependency),
+    );
+    if (
+      !inputs.includes(
+        join(source.directory, "util", "generatedAssetCleanup.mjs"),
+      )
+    )
+      throw new Error(
+        "Vite configuration did not import the captured generated asset owner",
+      );
     signal.throwIfAborted();
     await buildCapturedVite(source, loaded.config, signal);
     return true;

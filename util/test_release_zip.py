@@ -18,6 +18,7 @@ from verify_release_zip import verify_zip
 REPOSITORY = Path(__file__).resolve().parents[1]
 MANIFEST = ".vite/webvowl-generated-assets.json"
 RELEASE_RECEIPT = ".vite/webvowl-production-release.json"
+OWNERSHIP_MODULE = "util/generatedAssetCleanup.mjs"
 
 # This synthetic production fixture declares every expected byte independently of the manifest.
 PUBLIC_PAYLOAD = {
@@ -41,14 +42,35 @@ FIXTURE_CONFIGURATION = """
 import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createGeneratedAssetCleanupPlugin, fixtureOwnerModule } from "./util/generatedAssetCleanup.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const checkout = process.env.WEBVOWL_FIXTURE_CHECKOUT;
 const action = process.env.WEBVOWL_FIXTURE_ACTION;
-const cleanup = {
-  name: "webvowl-generated-asset-cleanup",
-  api: { recordCopiedAsset(_name, bytes) { return bytes; } },
-};
+const cleanup = createGeneratedAssetCleanupPlugin();
+if (action === "owner-custody") {
+  const live = join(checkout, "util", "generatedAssetCleanup.mjs");
+  const original = readFileSync(live);
+  const edited = Buffer.concat([original, Buffer.from("\\n// Harmless live fixture edit.\\n")]);
+  const close = cleanup.closeBundle;
+  writeFileSync(live, edited);
+  cleanup.closeBundle = {
+    ...close,
+    handler(error) {
+      try {
+        close.handler.call(this, error);
+        if (!error) {
+          writeFileSync(join(dirname(checkout), "executed-ownership-module.json"), JSON.stringify({
+            path: fileURLToPath(fixtureOwnerModule),
+            liveHadChanged: readFileSync(live).equals(edited),
+          }));
+        }
+      } finally {
+        writeFileSync(live, original);
+      }
+    },
+  };
+}
 const copyInput = join(checkout, "inputs/static/Review.bin");
 const originalCopy = readFileSync(copyInput);
 const transientInput = join(checkout, "inputs/static/Local.iml");
@@ -180,7 +202,6 @@ FIXTURE_BUILD = """
 import { join } from "node:path";
 import { build, loadConfigFromFile } from "vite";
 import { buildCapturedProduction } from "./util/buildProduction.mjs";
-import { createGeneratedAssetCleanupPlugin } from "./util/generatedAssetCleanup.mjs";
 
 const [checkout, mode, action] = process.argv.slice(1);
 process.env.WEBVOWL_FIXTURE_CHECKOUT = checkout;
@@ -188,12 +209,7 @@ process.env.WEBVOWL_FIXTURE_ACTION = action;
 if (mode !== "production" || ["no-write", "direct"].includes(action) ||
     !(await buildCapturedProduction(checkout))) {
   const loaded = await loadConfigFromFile({ command: "build", mode }, join(checkout, "vite.config.mjs"), checkout);
-  const placeholder = loaded.config.plugins.find(({name}) => name === "webvowl-generated-asset-cleanup");
-  const owner = createGeneratedAssetCleanupPlugin();
-  placeholder.api.recordCopiedAsset = owner.api.recordCopiedAsset;
-  await build({ ...loaded.config, configFile: false,
-    plugins: loaded.config.plugins.map((plugin) => plugin === placeholder ? owner : plugin),
-  });
+  await build({ ...loaded.config, configFile: false });
 }
 """
 
@@ -232,15 +248,9 @@ const configuration = {
 try {
   if (method === "entry") await buildCapturedProduction(source, configuration);
   else {
+    const completed = owner.api.observeCapturedBuild?.(source, new AbortController().signal);
     await build(configuration);
-    if (owner.api.publishCapturedRelease) {
-      try {
-        await owner.api.publishCapturedRelease();
-        throw new Error("Unselected owner unexpectedly published a receipt");
-      } catch (error) {
-        if (!error.message.includes("Verified captured production build did not complete")) throw error;
-      }
-    }
+    completed?.();
   }
 } finally {
   await source.cleanup();
@@ -280,7 +290,13 @@ class ReleaseZipTests(unittest.TestCase):
         (self.checkout / "vite.config.mjs").write_bytes(
             FIXTURE_CONFIGURATION.encode("utf-8")
         )
-        self.git("add", "vite.config.mjs")
+        owner = self.checkout / OWNERSHIP_MODULE
+        owner.parent.mkdir()
+        self.fixture_owner_bytes = (
+            REPOSITORY / OWNERSHIP_MODULE
+        ).read_bytes() + b"\nexport const fixtureOwnerModule = import.meta.url;\n"
+        owner.write_bytes(self.fixture_owner_bytes)
+        self.git("add", "vite.config.mjs", OWNERSHIP_MODULE)
         for name, contents in PUBLIC_PAYLOAD.items():
             path = self.checkout / (name if name == "index.html" else f"inputs/{name}")
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -729,6 +745,54 @@ for (const [name, target] of [["vowl", "packages/vowl"], ["deepmerge", "tooling/
         self.assertFalse((self.deploy / RELEASE_RECEIPT).exists())
         self.assertIn("Verified production build required", self.package().stderr)
 
+    def test_certified_build_executes_the_captured_ownership_module(self):
+        result = self.node(
+            "--input-type=module",
+            "--eval",
+            """
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { buildCapturedProduction } from "./util/buildProduction.mjs";
+
+const checkout = process.argv[1];
+const liveOwner = new URL("./util/generatedAssetCleanup.mjs", import.meta.url).href;
+let afterCapture = 0;
+const probe = registerHooks({
+  load(url, context, nextLoad) {
+    if (url === liveOwner && process.cwd().includes("webvowl-compiler-source-"))
+      afterCapture++;
+    return nextLoad(url, context);
+  },
+});
+process.env.WEBVOWL_FIXTURE_CHECKOUT = checkout;
+process.env.WEBVOWL_FIXTURE_ACTION = "owner-custody";
+try {
+  assert.equal(await buildCapturedProduction(checkout), true);
+} finally {
+  probe.deregister();
+}
+assert.equal(afterCapture, 0, "The build loaded the live ownership module after capture");
+""",
+            "--",
+            str(self.checkout),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        observation = json.loads(
+            (self.checkout.parent / "executed-ownership-module.json").read_bytes()
+        )
+        self.assertTrue(observation["liveHadChanged"])
+        selected = Path(observation["path"])
+        self.assertEqual(selected.name, "generatedAssetCleanup.mjs")
+        self.assertEqual(selected.parent.name, "util")
+        self.assertEqual(selected.parents[2], self.stage_parent)
+        self.assertTrue(selected.parents[1].name.startswith("webvowl-compiler-source-"))
+        self.assertEqual(
+            (self.checkout / OWNERSHIP_MODULE).read_bytes(), self.fixture_owner_bytes
+        )
+        self.assertEqual(list(self.stage_parent.iterdir()), [])
+        packaged = self.package()
+        self.assertEqual(packaged.returncode, 0, packaged.stderr)
+
     def test_dirty_build_keeps_local_output_and_cannot_certify_it(self):
         path = self.accepted_zip()
         previous_bytes = path.read_bytes()
@@ -827,6 +891,7 @@ for (const [name, target] of [["vowl", "packages/vowl"], ["deepmerge", "tooling/
         receipt = self.deploy / RELEASE_RECEIPT
         compiler_files = {
             "vite.config.mjs": FIXTURE_CONFIGURATION.encode("utf-8"),
+            OWNERSHIP_MODULE: self.fixture_owner_bytes,
             **{
                 name if name == "index.html" else f"inputs/{name}": contents
                 for name, contents in PUBLIC_PAYLOAD.items()

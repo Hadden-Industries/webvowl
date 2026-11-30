@@ -13,18 +13,24 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve, win32 } from "node:path";
-import { setImmediate } from "node:timers/promises";
-
-import { productionAdmission } from "./buildProduction.mjs";
-import { isInside } from "./dependency-graph.mjs";
-import { matchesReleaseSource } from "./releaseSource.mjs";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+  win32,
+} from "node:path";
 
 export const GENERATED_ASSET_MANIFEST = ".vite/webvowl-generated-assets.json";
 const legacyManifestName = ".vite/webvowl-generated-js.json";
 const buildAttemptName = ".vite/webvowl-build-attempt";
 const productionReleaseName = ".vite/webvowl-production-release.json";
 const productionReceiptVersion = 5;
+export const PRODUCTION_BUILD_REQUIRED =
+  "Verified production build required. Run npm run build from a clean source commit or with an approved source measurement.";
 export const GENERATED_ASSET_CLEANUP_PLUGIN = "webvowl-generated-asset-cleanup";
 const legacyJavaScript = /^(?:js|assets)\/[A-Za-z0-9._~-]+\.js$/u;
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -283,17 +289,15 @@ function requirePublicReleasePaths(files) {
   }
 }
 
-/** Read the publisher's current production controls without re-reading payload bytes. */
-export function readProductionBuild(repository) {
+/** Read the output controls. The release consumer checks the source separately. */
+export function readProductionOutput(repository) {
   const root = realpathSync(repository);
   const outputDirectory = join(root, "deploy");
-  const unavailable =
-    "Verified production build required. Run npm run build from a clean source commit or with an approved source measurement.";
   const receiptBytes = control(outputDirectory, productionReleaseName);
   const attempt = control(outputDirectory, buildAttemptName);
   const manifestBytes = control(outputDirectory, GENERATED_ASSET_MANIFEST);
   if (!receiptBytes || !attempt || !manifestBytes || gitRoot(root) !== root)
-    throw new Error(unavailable);
+    throw new Error(PRODUCTION_BUILD_REQUIRED);
   const receipt = productionReceipt(receiptBytes);
   const manifestSha256 = sha256(manifestBytes);
   if (
@@ -301,16 +305,11 @@ export function readProductionBuild(repository) {
     receipt.buildAttempt !== attempt.toString() ||
     receipt.manifestSha256 !== manifestSha256
   )
-    throw new Error(unavailable);
+    throw new Error(PRODUCTION_BUILD_REQUIRED);
   const manifest = parseManifest(manifestBytes, pathIdentity(outputDirectory));
   requirePublicReleasePaths(manifest.files);
   function assertCurrent() {
     if (
-      !matchesReleaseSource(
-        root,
-        receipt.sourceRevision,
-        receipt.sourceInputSha256,
-      ) ||
       !receiptBytes.equals(
         control(outputDirectory, productionReleaseName) ?? Buffer.alloc(0),
       ) ||
@@ -321,9 +320,8 @@ export function readProductionBuild(repository) {
         control(outputDirectory, buildAttemptName) ?? Buffer.alloc(0),
       )
     )
-      throw new Error(`Source or build changed. ${unavailable}`);
+      throw new Error(`Source or build changed. ${PRODUCTION_BUILD_REQUIRED}`);
   }
-  assertCurrent();
   return {
     outputDirectory,
     manifest,
@@ -343,8 +341,7 @@ export function createGeneratedAssetCleanupPlugin({
   manifestName = GENERATED_ASSET_MANIFEST,
 } = {}) {
   outputPath(manifestName);
-  let admission;
-  let productionSource;
+  let capture;
   let configuration;
   let outputDirectory;
   let buildAttempt;
@@ -418,70 +415,53 @@ export function createGeneratedAssetCleanupPlugin({
       /** Record the copy producer's source path and original buffer before its write. */
       recordCopiedAsset(name, bytes, source) {
         if (active && enabled) {
-          admission?.signal.throwIfAborted();
-          productionSource?.verifyCopy(source, bytes);
+          capture?.signal.throwIfAborted();
+          capture?.source.verifyCopy(source, bytes);
           record(name, bytes);
         }
         return bytes;
       },
-      /** Publish only after the private captured Vite invocation completed. */
-      async publishCapturedRelease() {
-        if (
-          !admission ||
-          productionAdmission(owner) !== admission ||
-          !completedManifestBytes ||
-          !buildAttempt
-        )
+      /** Check captured copies and report the completed output to the launch entry. */
+      observeCapturedBuild(source, signal) {
+        if (configuration || capture)
           throw new Error(
-            "Verified captured production build did not complete",
+            "Capture observation must precede Vite configuration",
           );
-        const { signal } = admission;
-        signal.throwIfAborted();
-        productionSource.assertCurrent();
-        await setImmediate();
-        signal.throwIfAborted();
-        const current = control(outputDirectory, manifestName);
-        if (
-          control(outputDirectory, buildAttemptName)?.toString() !==
-            buildAttempt ||
-          !current?.equals(completedManifestBytes)
-        )
-          throw new Error(
-            "Generated asset ownership changed before production receipt publication",
-          );
-        requirePublicReleasePaths(parseManifest(current, identity).files);
-        writeBuildControl(
-          outputDirectory,
-          productionReleaseName,
-          JSON.stringify(
-            {
-              schemaVersion: productionReceiptVersion,
-              mode: configuration.mode,
-              buildAttempt,
-              sourceRevision: productionSource.sourceRevision,
-              sourceInputSha256: productionSource.sourceInputSha256,
-              compilerInputSha256: productionSource.compilerInputSha256,
-              manifestSha256: sha256(current),
-            },
-            null,
-            2,
-          ) + "\n",
-        );
+        capture = { source, signal };
+        return () => {
+          signal.throwIfAborted();
+          if (!completedManifestBytes || !buildAttempt)
+            throw new Error(
+              "Verified captured production build did not complete",
+            );
+          const current = control(outputDirectory, manifestName);
+          if (
+            control(outputDirectory, buildAttemptName)?.toString() !==
+              buildAttempt ||
+            !current?.equals(completedManifestBytes)
+          )
+            throw new Error(
+              "Generated asset ownership changed before production receipt publication",
+            );
+          requirePublicReleasePaths(parseManifest(current, identity).files);
+          assertOwnedBuildControl(outputDirectory, productionReleaseName);
+          return { buildAttempt, manifestSha256: sha256(current) };
+        };
       },
     },
     configResolved(resolved) {
-      admission = productionAdmission(owner);
-      productionSource = admission?.source;
-      admission?.signal.throwIfAborted();
+      capture?.signal.throwIfAborted();
       configuration = resolved;
       outputDirectory = resolve(
         resolved.root ?? process.cwd(),
         resolved.build.outDir,
       );
       enabled = resolved.build.write !== false;
-      if (
-        productionSource &&
-        (!enabled ||
+      if (capture) {
+        const { source } = capture;
+        const compilerRoot = relative(source.directory, resolved.root);
+        if (
+          !enabled ||
           manifestName !== GENERATED_ASSET_MANIFEST ||
           resolved.command !== "build" ||
           resolved.mode !== "production" ||
@@ -489,15 +469,18 @@ export function createGeneratedAssetCleanupPlugin({
           resolved.build.watch ||
           resolved.build.ssr ||
           resolved.build.lib ||
-          outputDirectory !== join(productionSource.repository, "deploy") ||
-          !isInside(productionSource.directory, resolved.root))
-      )
-        throw new Error(
-          "Captured production build resolved unexpected Vite options",
-        );
+          outputDirectory !== join(source.repository, "deploy") ||
+          isAbsolute(compilerRoot) ||
+          compilerRoot === ".." ||
+          compilerRoot.startsWith(`..${sep}`)
+        )
+          throw new Error(
+            "Captured production build resolved unexpected Vite options",
+          );
+      }
     },
     buildStart() {
-      admission?.signal.throwIfAborted();
+      capture?.signal.throwIfAborted();
       active = true;
       wroteBundle = false;
       completedManifestBytes = undefined;
@@ -515,7 +498,7 @@ export function createGeneratedAssetCleanupPlugin({
         basename(outputDirectory) === "deploy"
       ) {
         const repository =
-          productionSource?.repository ?? gitRoot(configuration.root);
+          capture?.source.repository ?? gitRoot(configuration.root);
         const ordinaryOutput =
           repository && outputDirectory === join(repository, "deploy");
         if (ordinaryOutput || control(outputDirectory, buildAttemptName)) {
@@ -555,7 +538,7 @@ export function createGeneratedAssetCleanupPlugin({
       order: "post",
       sequential: true,
       handler(_options, bundle, isWrite) {
-        admission?.signal.throwIfAborted();
+        capture?.signal.throwIfAborted();
         if (!enabled || !isWrite) return;
         for (const output of Object.values(bundle)) {
           const name = output.fileName;
@@ -567,7 +550,7 @@ export function createGeneratedAssetCleanupPlugin({
       order: "post",
       sequential: true,
       handler() {
-        admission?.signal.throwIfAborted();
+        capture?.signal.throwIfAborted();
         wroteBundle = enabled;
       },
     },
@@ -580,7 +563,7 @@ export function createGeneratedAssetCleanupPlugin({
       handler(error) {
         active = false;
         if (error || !outputDirectory || !wroteBundle) return;
-        admission?.signal.throwIfAborted();
+        capture?.signal.throwIfAborted();
         if (
           buildAttempt &&
           control(outputDirectory, buildAttemptName)?.toString() !==
@@ -692,7 +675,7 @@ export function createGeneratedAssetCleanupPlugin({
             warn("Preserved redirected legacy generated JavaScript manifest");
           }
         }
-        if (productionSource) completedManifestBytes = manifestBytes;
+        if (capture) completedManifestBytes = manifestBytes;
       },
     },
   };

@@ -11,8 +11,10 @@ import { parseArgs } from "node:util";
 import { sameFileVersion } from "./dependency-graph.mjs";
 import {
   inspectGeneratedAsset,
-  readProductionBuild,
+  PRODUCTION_BUILD_REQUIRED,
+  readProductionOutput,
 } from "./generatedAssetCleanup.mjs";
+import { matchesReleaseSource } from "./releaseSource.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const sourceFlags =
@@ -88,7 +90,7 @@ export async function createReleaseStage(
   { stagingParent = tmpdir(), signal } = {},
 ) {
   signal?.throwIfAborted();
-  const build = readProductionBuild(repository);
+  const build = readProductionOutput(repository);
   const {
     outputDirectory,
     manifest,
@@ -97,6 +99,18 @@ export async function createReleaseStage(
     compilerInputSha256,
     manifestSha256,
   } = build;
+  function assertApplicable() {
+    if (
+      !matchesReleaseSource(
+        dirname(outputDirectory),
+        sourceRevision,
+        sourceInputSha256,
+      )
+    )
+      throw new Error(`Source or build changed. ${PRODUCTION_BUILD_REQUIRED}`);
+    build.assertCurrent();
+  }
+  assertApplicable();
   const parent = realpathSync(stagingParent);
   const fromDeploy = relative(outputDirectory, parent);
   if (
@@ -133,7 +147,7 @@ export async function createReleaseStage(
         )
           throw new Error(`Production asset changed after staging: ${name}`);
       }
-      build.assertCurrent();
+      assertApplicable();
     }
     assertCurrent();
     const entries = Object.freeze(files.map(({ entry }) => entry));
