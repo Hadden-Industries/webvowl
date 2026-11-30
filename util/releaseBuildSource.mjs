@@ -15,13 +15,15 @@ import process from "node:process";
 import { pipeline } from "node:stream/promises";
 import { isDeepStrictEqual } from "node:util";
 
+import canonicalize from "canonicalize";
+
 import {
-  git,
   isInside,
   locateOwnedFile,
   safePath,
   sameFileVersion,
   sha256,
+  startReadOnlyGit,
 } from "./dependency-graph.mjs";
 import {
   cleanReleaseRevision,
@@ -31,7 +33,6 @@ import {
   releaseSourceApproval,
 } from "./releaseSource.mjs";
 
-const captures = new WeakSet();
 const readFlags =
   constants.O_RDONLY |
   (constants.O_NOFOLLOW ?? 0) |
@@ -41,7 +42,7 @@ function projectPath(root, path) {
   return relative(root, path).split(sep).join("/");
 }
 
-async function captureFile(repository, name, destination) {
+async function captureFile(repository, name, destination, signal) {
   const { target, version } = locateOwnedFile(repository, name);
   const input = await open(target, readFlags);
   const hash = createHash("sha256");
@@ -62,6 +63,7 @@ async function captureFile(repository, name, destination) {
         }
       },
       createWriteStream(destination, { flags: "wx", mode: 0o600 }),
+      { signal },
     );
     if (
       size !== version.size ||
@@ -72,6 +74,54 @@ async function captureFile(repository, name, destination) {
     return hash.digest("hex");
   } finally {
     await input.close();
+  }
+}
+
+function compilerInputDigest(hashes) {
+  const records = [...hashes.keys()]
+    .sort()
+    .map((path) => [path, hashes.get(path)]);
+  return sha256(`webvowl/compiler-inputs/v1\n${canonicalize(records)}`);
+}
+
+async function verifyCapturedGitFiles(repository, directory, expected, signal) {
+  const child = startReadOnlyGit(
+    repository,
+    ["hash-object", "--no-filters", "--stdin-paths"],
+    signal,
+  );
+  const output = [];
+  let diagnostic = "";
+  let error;
+  child.stdout.setEncoding("utf8").on("data", (chunk) => output.push(chunk));
+  child.stderr.setEncoding("utf8").on("data", (chunk) => {
+    diagnostic = (diagnostic + chunk).slice(0, 2048);
+  });
+  child.on("error", (failure) => {
+    error = failure;
+  });
+  child.stdin.on("error", (failure) => {
+    error = failure;
+  });
+  const closed = new Promise((resolve) => child.once("close", resolve));
+  child.stdin.end(
+    [...expected.keys()].map((name) => join(directory, name)).join("\n") + "\n",
+  );
+  const status = await closed;
+  signal?.throwIfAborted();
+  if (error || status !== 0)
+    throw new Error(
+      `Git could not verify the captured compiler inputs: ${diagnostic.trim() || error?.message || status}`,
+    );
+  const objects = output.join("").trim().split(/\r?\n/u);
+  if (objects.length !== expected.size)
+    throw new Error("Git did not verify every captured compiler source file");
+  let index = 0;
+  for (const [name, blob] of expected) {
+    if (objects[index++] !== blob)
+      throw new Error(
+        `Compiler source differs from the selected Git blob: ${name}`,
+      );
   }
 }
 
@@ -139,13 +189,16 @@ function selectedInstallationLinks(directory) {
 }
 
 /** Link locked packages, rebasing workspace and local-file packages into the snapshot. */
-async function connectInstallation(repository, directory) {
+async function connectInstallation(repository, directory, signal) {
   const installation = join(repository, "node_modules");
+  // Vite's config loader keeps its generated module inside the private installation.
+  await mkdir(join(directory, "node_modules"));
   const localLinks = selectedInstallationLinks(directory);
   const installedRoots = new Set();
   const installationOwners = new Set([""]);
 
   async function linkPackage(original, target) {
+    signal?.throwIfAborted();
     const resolved = realpathSync.native(original);
     if (!isInside(repository, resolved) || !lstatSync(resolved).isDirectory())
       throw new Error(
@@ -213,7 +266,9 @@ async function connectInstallation(repository, directory) {
 export async function captureProductionSource(
   repository,
   approved = process.env[releaseSourceApproval],
+  { signal } = {},
 ) {
+  signal?.throwIfAborted();
   const root = realpathSync.native(repository);
   let sourceRevision;
   let sourceInputSha256;
@@ -247,6 +302,7 @@ export async function captureProductionSource(
   const folders = new Set([directory]);
   const readOnlyFiles = [];
   const readOnlyFolders = [];
+  let active = true;
   async function cleanup() {
     for (const folder of readOnlyFolders.reverse()) await chmod(folder, 0o700);
     for (const file of readOnlyFiles) await chmod(file, 0o600);
@@ -254,6 +310,7 @@ export async function captureProductionSource(
   }
   try {
     for (const [name, accepted] of expected) {
+      signal?.throwIfAborted();
       const destination = join(directory, safePath(name));
       for (
         let folder = dirname(destination);
@@ -262,54 +319,43 @@ export async function captureProductionSource(
       )
         folders.add(folder);
       await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
-      const digest = await captureFile(root, name, destination);
+      const digest = await captureFile(root, name, destination, signal);
       if (sourceInputSha256 && digest !== accepted)
         throw new Error(
           `Compiler source differs from the approved measurement: ${name}`,
         );
       hashes.set(name, digest);
     }
-    if (!sourceInputSha256) {
-      // Hash the captured files in one Git process. This neither consults nor writes the index.
-      const paths = [...expected.keys()].map((name) => join(directory, name));
-      const objects = git(
-        root,
-        ["hash-object", "--no-filters", "--stdin-paths"],
-        false,
-        {
-          input: paths.join("\n") + "\n",
-        },
-      )
-        .trim()
-        .split(/\r?\n/u);
-      if (objects.length !== expected.size)
+    const compilerInputSha256 = compilerInputDigest(hashes);
+    if (sourceInputSha256) {
+      if (compilerInputSha256 !== compilerInputDigest(expected))
         throw new Error(
-          "Git did not verify every captured compiler source file",
+          "Captured compiler inventory differs from the approved measurement",
         );
-      let index = 0;
-      for (const [name, blob] of expected) {
-        if (objects[index++] !== blob)
-          throw new Error(
-            `Compiler source differs from the selected Git blob: ${name}`,
-          );
-      }
+    } else {
+      // The input-sized Git read has no elapsed-work deadline and never writes the index.
+      await verifyCapturedGitFiles(root, directory, expected, signal);
     }
-    const installedRoots = await connectInstallation(root, directory);
+    const installedRoots = await connectInstallation(root, directory, signal);
     for (const name of hashes.keys()) {
+      signal?.throwIfAborted();
       const path = join(directory, name);
       await chmod(path, 0o400);
       readOnlyFiles.push(path);
     }
     for (const folder of [...folders].sort((a, b) => b.length - a.length)) {
+      signal?.throwIfAborted();
       await chmod(folder, 0o500);
       readOnlyFolders.push(folder);
     }
+    signal?.throwIfAborted();
 
     const source = Object.freeze({
       repository: root,
       directory,
       sourceRevision,
       sourceInputSha256,
+      compilerInputSha256,
       assertCurrent() {
         if (!matchesReleaseSource(root, sourceRevision, sourceInputSha256))
           throw new Error(
@@ -358,18 +404,14 @@ export async function captureProductionSource(
           );
       },
       async cleanup() {
-        if (captures.delete(source)) await cleanup();
+        if (!active) return;
+        active = false;
+        await cleanup();
       },
     });
-    captures.add(source);
     return source;
   } catch (error) {
     await cleanup();
     throw error;
   }
-}
-
-/** Accept only a still-owned capture from this process. */
-export function isCapturedProductionSource(source) {
-  return captures.has(source);
 }

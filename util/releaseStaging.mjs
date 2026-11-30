@@ -94,6 +94,7 @@ export async function createReleaseStage(
     manifest,
     sourceRevision,
     sourceInputSha256,
+    compilerInputSha256,
     manifestSha256,
   } = build;
   const parent = realpathSync(stagingParent);
@@ -141,6 +142,7 @@ export async function createReleaseStage(
       entries,
       sourceRevision,
       sourceInputSha256,
+      compilerInputSha256,
       manifestSha256,
       assertCurrent,
       cleanup,
@@ -169,6 +171,7 @@ async function main() {
     entries,
     sourceRevision,
     sourceInputSha256,
+    compilerInputSha256,
     manifestSha256,
   } = await createReleaseStage(repository, {
     stagingParent: values["stage-parent"],
@@ -179,6 +182,7 @@ async function main() {
       entries,
       sourceRevision,
       sourceInputSha256,
+      compilerInputSha256,
       manifestSha256,
     }),
   );

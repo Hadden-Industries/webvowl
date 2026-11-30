@@ -4,31 +4,33 @@ import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import {
-  createGeneratedAssetCleanupPlugin,
-  GENERATED_ASSET_CLEANUP_PLUGIN,
-} from "./generatedAssetCleanup.mjs";
-import {
-  captureProductionSource,
-  isCapturedProductionSource,
-} from "./releaseBuildSource.mjs";
+import { captureProductionSource } from "./releaseBuildSource.mjs";
 
 const script = fileURLToPath(import.meta.url);
 const projectRoot = resolve(dirname(script), "..");
+const admittedOwners = new WeakMap();
+let buildActive = false;
 
-function sourceBoundary(source) {
+/** The ownership plugin can read its own active admission. Only this entry creates one. */
+export function productionAdmission(owner) {
+  return admittedOwners.get(owner);
+}
+
+function sourceBoundary(source, signal) {
   return {
     name: "webvowl-captured-compiler-inputs",
     enforce: "pre",
     load: {
       order: "pre",
       handler(id) {
+        signal.throwIfAborted();
         source.assertCompilerInput(id);
       },
     },
     generateBundle: {
       order: "pre",
       handler(_options, bundle) {
+        signal.throwIfAborted();
         const root = this.environment.config.root;
         for (const entry of Object.values(bundle)) {
           if (entry.type === "chunk") {
@@ -43,19 +45,16 @@ function sourceBoundary(source) {
   };
 }
 
-/** Run the native app and worker pipelines with a captured root and ordinary deploy output. */
-export async function buildCapturedProduction(source, configuration) {
-  if (!isCapturedProductionSource(source))
-    throw new Error(
-      "Vite production build requires an active compiler source capture",
-    );
+async function buildCapturedVite(source, configuration, signal) {
+  const { createGeneratedAssetCleanupPlugin, GENERATED_ASSET_CLEANUP_PLUGIN } =
+    await import("./generatedAssetCleanup.mjs");
   const plugins = (configuration.plugins ?? []).flat(Infinity);
   const configuredOwner = plugins.find(
     (plugin) => plugin?.name === GENERATED_ASSET_CLEANUP_PLUGIN,
   );
   if (typeof configuredOwner?.api?.recordCopiedAsset !== "function")
     throw new Error("Missing production build ownership plugin");
-  const owner = createGeneratedAssetCleanupPlugin({ productionSource: source });
+  const owner = createGeneratedAssetCleanupPlugin();
   // The captured configuration's copy callbacks retain its original owner object.
   // Rebind their existing recorder to the same owner that receives bundle hooks.
   configuredOwner.api.recordCopiedAsset = owner.api.recordCopiedAsset;
@@ -64,32 +63,44 @@ export async function buildCapturedProduction(source, configuration) {
   const observeAssets =
     assetInlining === undefined || typeof assetInlining === "function";
   const { build } = await import("vite");
-  return build({
-    ...configuration,
-    root: resolve(source.directory, configuration.root ?? "."),
-    mode: "production",
-    configFile: false,
-    plugins: [
-      sourceBoundary(source),
-      ...plugins.map((plugin) => (plugin === configuredOwner ? owner : plugin)),
-    ],
-    worker: {
-      ...worker,
-      plugins: () => [sourceBoundary(source), ...(worker.plugins?.() ?? [])],
-    },
-    build: {
-      ...configuration.build,
-      ...(observeAssets
-        ? {
-            assetsInlineLimit(file, bytes) {
-              source.verifyCompilerAsset(file, bytes);
-              return assetInlining?.(file, bytes);
-            },
-          }
-        : {}),
-      outDir: join(source.repository, "deploy"),
-    },
-  });
+  signal.throwIfAborted();
+  admittedOwners.set(owner, Object.freeze({ source, signal }));
+  try {
+    await build({
+      ...configuration,
+      root: resolve(source.directory, configuration.root ?? "."),
+      mode: "production",
+      configFile: false,
+      plugins: [
+        sourceBoundary(source, signal),
+        ...plugins.map((plugin) =>
+          plugin === configuredOwner ? owner : plugin,
+        ),
+      ],
+      worker: {
+        ...worker,
+        plugins: () => [
+          sourceBoundary(source, signal),
+          ...(worker.plugins?.() ?? []),
+        ],
+      },
+      build: {
+        ...configuration.build,
+        ...(observeAssets
+          ? {
+              assetsInlineLimit(file, bytes) {
+                source.verifyCompilerAsset(file, bytes);
+                return assetInlining?.(file, bytes);
+              },
+            }
+          : {}),
+        outDir: join(source.repository, "deploy"),
+      },
+    });
+    await owner.api.publishCapturedRelease();
+  } finally {
+    admittedOwners.delete(owner);
+  }
 }
 
 function isOrdinaryProduction(args) {
@@ -115,14 +126,42 @@ async function runOrdinaryVite(args) {
   return status ?? 1;
 }
 
-async function main(args) {
-  if (!isOrdinaryProduction(args)) return runOrdinaryVite(args);
-  const source = await captureProductionSource(projectRoot);
-  if (!source) return runOrdinaryVite(args);
+/** Build only the Vite configuration committed or measured inside the capture. */
+export async function buildCapturedProduction(repository, options = {}) {
+  if (
+    typeof repository !== "string" ||
+    options === null ||
+    typeof options !== "object" ||
+    Object.keys(options).some((name) => name !== "signal")
+  )
+    throw new TypeError(
+      "Captured production build accepts only a repository path and optional signal",
+    );
+  const cancellation = new AbortController();
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, cancellation.signal])
+    : cancellation.signal;
   const originalDirectory = process.cwd();
+  // Vite config loading uses the process working directory.
+  if (buildActive)
+    throw new Error(
+      "A captured production build is already active in this process",
+    );
+  buildActive = true;
+  const interrupt = () =>
+    cancellation.abort(new Error("Production build interrupted"));
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", interrupt);
+  let source;
   try {
+    source = await captureProductionSource(resolve(repository), undefined, {
+      signal,
+    });
+    if (!source) return false;
     process.chdir(source.directory);
     const { loadConfigFromFile } = await import("vite");
+    const configPath = join(source.directory, "vite.config.mjs");
+    source.assertCompilerInput(configPath);
     const loaded = await loadConfigFromFile(
       {
         command: "build",
@@ -130,18 +169,37 @@ async function main(args) {
         isSsrBuild: false,
         isPreview: false,
       },
-      join(source.directory, "vite.config.mjs"),
+      configPath,
       source.directory,
     );
     if (!loaded) throw new Error("Missing captured Vite configuration");
     for (const dependency of loaded.dependencies)
       source.assertCompilerInput(dependency);
-    await buildCapturedProduction(source, loaded.config);
-    return 0;
+    signal.throwIfAborted();
+    await buildCapturedVite(source, loaded.config, signal);
+    return true;
+  } catch (error) {
+    signal.throwIfAborted();
+    throw error;
   } finally {
-    process.chdir(originalDirectory);
-    await source.cleanup();
+    try {
+      process.chdir(originalDirectory);
+      await source?.cleanup();
+    } finally {
+      process.removeListener("SIGINT", interrupt);
+      process.removeListener("SIGTERM", interrupt);
+      buildActive = false;
+    }
   }
+}
+
+async function main(args) {
+  if (
+    isOrdinaryProduction(args) &&
+    (await buildCapturedProduction(projectRoot))
+  )
+    return 0;
+  return runOrdinaryVite(args);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === script) {

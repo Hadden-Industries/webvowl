@@ -2,7 +2,7 @@
 // Native API composition informed by markdown-quality at 0fac1db72856c7579625562c4a145f0801b2fb80.
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   constants,
   existsSync,
@@ -185,17 +185,13 @@ const gitExecutable = (process.env.PATH ?? process.env.Path ?? "")
       lstatSync(path).isFile() &&
       !isInside(repositoryRoot, realpathSync(path)),
   );
-export function git(root, args, binary = false, options = {}) {
+function gitInvocation(root, args) {
   if (!gitExecutable) throw new Error("Host Git unavailable");
-  const result = spawnSync(
-    gitExecutable,
-    ["--no-pager", "--no-optional-locks", ...args],
-    {
+  return {
+    executable: gitExecutable,
+    arguments: ["--no-pager", "--no-optional-locks", ...args],
+    options: {
       cwd: root,
-      encoding: binary ? undefined : "utf8",
-      timeout: 10000,
-      maxBuffer: options.maxBuffer ?? limits.graphBytes,
-      input: options.input,
       windowsHide: true,
       env: {
         ...Object.fromEntries(
@@ -207,7 +203,27 @@ export function git(root, args, binary = false, options = {}) {
         GIT_TERMINAL_PROMPT: "0",
       },
     },
-  );
+  };
+}
+
+/** Start a cancellable Git read whose work scales with the selected inputs. */
+export function startReadOnlyGit(root, args, signal) {
+  const invocation = gitInvocation(root, args);
+  return spawn(invocation.executable, invocation.arguments, {
+    ...invocation.options,
+    signal,
+  });
+}
+
+export function git(root, args, binary = false, options = {}) {
+  const invocation = gitInvocation(root, args);
+  const result = spawnSync(invocation.executable, invocation.arguments, {
+    ...invocation.options,
+    encoding: binary ? undefined : "utf8",
+    timeout: 10000,
+    maxBuffer: options.maxBuffer ?? limits.graphBytes,
+    input: options.input,
+  });
   if (result.error || result.status !== 0)
     throw new Error(`Git observation unavailable:${args[0]}`);
   return result.stdout;

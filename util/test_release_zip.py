@@ -37,21 +37,18 @@ LOCAL_ONLY = {
     "data/benchmark.json": b"retained legacy copy",
 }
 
-FIXTURE_BUILD = """
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
-import { build } from "vite";
-import { viteStaticCopy } from "vite-plugin-static-copy";
-import { createGeneratedAssetCleanupPlugin } from "./util/generatedAssetCleanup.mjs";
-import { buildCapturedProduction } from "./util/buildProduction.mjs";
-import { captureProductionSource } from "./util/releaseBuildSource.mjs";
+FIXTURE_CONFIGURATION = """
+import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const [checkout, mode, action] = process.argv.slice(1);
-const source = mode === "production" && !["no-write", "direct"].includes(action)
-  ? await captureProductionSource(checkout)
-  : undefined;
-const root = source?.directory ?? checkout;
-const cleanup = createGeneratedAssetCleanupPlugin();
+const root = dirname(fileURLToPath(import.meta.url));
+const checkout = process.env.WEBVOWL_FIXTURE_CHECKOUT;
+const action = process.env.WEBVOWL_FIXTURE_ACTION;
+const cleanup = {
+  name: "webvowl-generated-asset-cleanup",
+  api: { recordCopiedAsset(_name, bytes) { return bytes; } },
+};
 const copyInput = join(checkout, "inputs/static/Review.bin");
 const originalCopy = readFileSync(copyInput);
 const transientInput = join(checkout, "inputs/static/Local.iml");
@@ -63,7 +60,7 @@ const compiledPaths = [
 const originalCompilerInputs = action === "compiler-aba"
   ? compiledPaths.map((name) => [join(checkout, name), readFileSync(join(checkout, name), "utf8")])
   : [];
-const configuration = {
+export default ({ mode }) => ({
   root,
   mode,
   configFile: false,
@@ -99,9 +96,15 @@ const configuration = {
       buildStart: {
         order: "post",
         sequential: true,
-        handler() {
+        async handler() {
           for (const [path, bytes] of originalCompilerInputs)
             writeFileSync(path, bytes.replaceAll("APPROVED_", "CHANGED_"));
+          if (action === "interrupt-compile") {
+            if (process.platform === "win32") process.emit("SIGINT");
+            else process.kill(process.pid, "SIGTERM");
+            await new Promise((resolve) => setImmediate(resolve));
+            writeFileSync(join(dirname(checkout), "compiler-hook-settled"), "settled");
+          }
         },
       },
       writeBundle: {
@@ -124,26 +127,24 @@ const configuration = {
         },
       },
     },
-    ...viteStaticCopy({
-      targets: [{
-        src: "inputs/static/*",
-        dest: "static",
-        rename: { stripBase: true },
-        transform: {
-          encoding: "buffer",
-          handler(bytes, source) {
-            const name = basename(source);
-            if (action === "copy-aba" && name === "Review.bin") {
-              writeFileSync(copyInput, originalCopy);
-            }
-            if (action === "copy-altered-buffer" && name === "Review.bin")
-              bytes = Buffer.from("unexpected copy bytes");
-            return cleanup.api.recordCopiedAsset("static/" + name, bytes, source);
-          },
-        },
-      }],
-      silent: true,
-    }),
+    {
+      name: "fixture-static-copy",
+      writeBundle(options) {
+        const inputs = join(root, "inputs/static");
+        const destination = join(options.dir, "static");
+        for (const name of readdirSync(inputs)) {
+          const source = join(inputs, name);
+          let bytes = readFileSync(source);
+          if (action === "copy-aba" && name === "Review.bin")
+            writeFileSync(copyInput, originalCopy);
+          if (action === "copy-altered-buffer" && name === "Review.bin")
+            bytes = Buffer.from("unexpected copy bytes");
+          const approved = cleanup.api.recordCopiedAsset("static/" + name, bytes, source);
+          mkdirSync(destination, { recursive: true });
+          writeFileSync(join(destination, name), approved);
+        }
+      },
+    },
     {
       name: "fixture-restore-live-copy-input",
       writeBundle: {
@@ -172,18 +173,78 @@ const configuration = {
     modulePreload: false,
     rolldownOptions: { output: { entryFileNames: "js/[name].js" } },
   },
-};
-try {
-  if (source) await buildCapturedProduction(source, configuration);
-  else await build(configuration);
-} finally {
-  await source?.cleanup();
+});
+"""
+
+FIXTURE_BUILD = """
+import { join } from "node:path";
+import { build, loadConfigFromFile } from "vite";
+import { buildCapturedProduction } from "./util/buildProduction.mjs";
+import { createGeneratedAssetCleanupPlugin } from "./util/generatedAssetCleanup.mjs";
+
+const [checkout, mode, action] = process.argv.slice(1);
+process.env.WEBVOWL_FIXTURE_CHECKOUT = checkout;
+process.env.WEBVOWL_FIXTURE_ACTION = action;
+if (mode !== "production" || ["no-write", "direct"].includes(action) ||
+    !(await buildCapturedProduction(checkout))) {
+  const loaded = await loadConfigFromFile({ command: "build", mode }, join(checkout, "vite.config.mjs"), checkout);
+  const placeholder = loaded.config.plugins.find(({name}) => name === "webvowl-generated-asset-cleanup");
+  const owner = createGeneratedAssetCleanupPlugin();
+  placeholder.api.recordCopiedAsset = owner.api.recordCopiedAsset;
+  await build({ ...loaded.config, configFile: false,
+    plugins: loaded.config.plugins.map((plugin) => plugin === placeholder ? owner : plugin),
+  });
 }
 """
 
 ZIP_ENTRY_POINT = """
 import { createProjectArchive } from "./util/zip.mjs";
 console.log(JSON.stringify(await createProjectArchive(process.argv[1])));
+"""
+
+UNRELATED_BUILD_CONFIGURATION = """
+import { join } from "node:path";
+import { build } from "vite";
+import { buildCapturedProduction } from "./util/buildProduction.mjs";
+import { createGeneratedAssetCleanupPlugin } from "./util/generatedAssetCleanup.mjs";
+import { captureProductionSource } from "./util/releaseBuildSource.mjs";
+
+const [checkout, method] = process.argv.slice(1);
+const source = await captureProductionSource(checkout);
+const owner = createGeneratedAssetCleanupPlugin(
+  method === "owner" ? { productionSource: source } : undefined,
+);
+const configuration = {
+  mode: "production",
+  configFile: false,
+  root: source.directory,
+  logLevel: "silent",
+  publicDir: false,
+  build: { emptyOutDir: false, outDir: join(checkout, "deploy") },
+  plugins: [
+    {
+      name: "unselected-fixture-transform",
+      transformIndexHtml(html) { return html + "<p>Unselected fixture output</p>"; },
+    },
+    owner,
+  ],
+};
+try {
+  if (method === "entry") await buildCapturedProduction(source, configuration);
+  else {
+    await build(configuration);
+    if (owner.api.publishCapturedRelease) {
+      try {
+        await owner.api.publishCapturedRelease();
+        throw new Error("Unselected owner unexpectedly published a receipt");
+      } catch (error) {
+        if (!error.message.includes("Verified captured production build did not complete")) throw error;
+      }
+    }
+  }
+} finally {
+  await source.cleanup();
+}
 """
 
 
@@ -216,6 +277,10 @@ class ReleaseZipTests(unittest.TestCase):
             }
         )
         self.git("init", "--initial-branch=release-fixture")
+        (self.checkout / "vite.config.mjs").write_bytes(
+            FIXTURE_CONFIGURATION.encode("utf-8")
+        )
+        self.git("add", "vite.config.mjs")
         for name, contents in PUBLIC_PAYLOAD.items():
             path = self.checkout / (name if name == "index.html" else f"inputs/{name}")
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -266,7 +331,7 @@ class ReleaseZipTests(unittest.TestCase):
             timeout=timeout,
         )
 
-    def build_result(self, mode="production", action="write"):
+    def build_result(self, mode="production", action="write", *, timeout=45):
         return self.node(
             "--input-type=module",
             "--eval",
@@ -275,6 +340,7 @@ class ReleaseZipTests(unittest.TestCase):
             str(self.checkout),
             mode,
             action,
+            timeout=timeout,
         )
 
     def build(self, mode="production", action="write"):
@@ -356,6 +422,12 @@ class ReleaseZipTests(unittest.TestCase):
         self.assertEqual(staged["sourceRevision"], self.git("rev-parse", "HEAD"))
         digest = hashlib.sha256((self.deploy / MANIFEST).read_bytes()).hexdigest()
         self.assertEqual(staged["manifestSha256"], digest)
+        self.assertEqual(
+            staged["compilerInputSha256"],
+            json.loads((self.deploy / RELEASE_RECEIPT).read_bytes())[
+                "compilerInputSha256"
+            ],
+        )
         self.assertCountEqual(
             staged["entries"],
             [
@@ -628,6 +700,35 @@ for (const [name, target] of [["vowl", "packages/vowl"], ["deepmerge", "tooling/
             archive, previous, "Verified production build required"
         )
 
+    def test_certifying_build_entry_rejects_a_caller_configuration(self):
+        result = self.node(
+            "--input-type=module",
+            "--eval",
+            UNRELATED_BUILD_CONFIGURATION,
+            "--",
+            str(self.checkout),
+            "entry",
+        )
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("accepts only a repository path", result.stderr)
+        self.assertFalse((self.deploy / RELEASE_RECEIPT).exists())
+
+    def test_ownership_plugin_does_not_certify_an_unrelated_captured_build(self):
+        result = self.node(
+            "--input-type=module",
+            "--eval",
+            UNRELATED_BUILD_CONFIGURATION,
+            "--",
+            str(self.checkout),
+            "owner",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            b"Unselected fixture output", (self.deploy / "index.html").read_bytes()
+        )
+        self.assertFalse((self.deploy / RELEASE_RECEIPT).exists())
+        self.assertIn("Verified production build required", self.package().stderr)
+
     def test_dirty_build_keeps_local_output_and_cannot_certify_it(self):
         path = self.accepted_zip()
         previous_bytes = path.read_bytes()
@@ -724,18 +825,40 @@ for (const [name, target] of [["vowl", "packages/vowl"], ["deepmerge", "tooling/
 
     def test_clean_and_measured_build_receipts_use_native_json_presentation(self):
         receipt = self.deploy / RELEASE_RECEIPT
+        compiler_files = {
+            "vite.config.mjs": FIXTURE_CONFIGURATION.encode("utf-8"),
+            **{
+                name if name == "index.html" else f"inputs/{name}": contents
+                for name, contents in PUBLIC_PAYLOAD.items()
+            },
+        }
         for measured in [False, True]:
             with self.subTest(measured=measured):
                 if measured:
-                    (self.checkout / "inputs/assets/theme.css").write_bytes(
-                        b"/* approved changed source */\n"
-                    )
+                    approved = b"/* approved changed source */\n"
+                    (self.checkout / "inputs/assets/theme.css").write_bytes(approved)
+                    compiler_files["inputs/assets/theme.css"] = approved
                     self.env["WEBVOWL_APPROVED_SOURCE_SHA256"] = self.measure_source()[
                         "sourceInputSha256"
                     ]
                 self.build()
                 actual = receipt.read_bytes()
-                self.assertEqual("sourceInputSha256" in json.loads(actual), measured)
+                published = json.loads(actual)
+                self.assertEqual("sourceInputSha256" in published, measured)
+                records = [
+                    [name, hashlib.sha256(contents).hexdigest()]
+                    for name, contents in sorted(compiler_files.items())
+                ]
+                preimage = b"webvowl/compiler-inputs/v1\n" + json.dumps(
+                    records, ensure_ascii=False, separators=(",", ":")
+                ).encode("utf-8")
+                expected_digest = hashlib.sha256(preimage).hexdigest()
+                self.assertEqual(published["compilerInputSha256"], expected_digest)
+                packaged = self.package()
+                self.assertEqual(packaged.returncode, 0, packaged.stderr)
+                self.assertEqual(
+                    json.loads(packaged.stdout)["compilerInputSha256"], expected_digest
+                )
                 formatted = self.node(
                     "--input-type=module",
                     "--eval",
@@ -754,15 +877,16 @@ process.stdout.write(await formatJsonSource(source));
     def test_older_build_receipts_keep_ownership_and_require_a_new_build(self):
         archive = self.accepted_zip()
         receipt = self.deploy / RELEASE_RECEIPT
-        for old_schema in [1, 2, 3]:
+        for old_schema in [1, 2, 3, 4]:
             if old_schema == 2:
                 self.env["WEBVOWL_APPROVED_SOURCE_SHA256"] = self.measure_source()[
                     "sourceInputSha256"
                 ]
                 self.build()
             current = json.loads(receipt.read_bytes())
-            self.assertEqual(current["schemaVersion"], 4)
+            self.assertEqual(current["schemaVersion"], 5)
             previous_archive = archive.read_bytes()
+            del current["compilerInputSha256"]
             receipt.write_text(
                 json.dumps(current | {"schemaVersion": old_schema}), encoding="utf-8"
             )
@@ -770,7 +894,7 @@ process.stdout.write(await formatJsonSource(source));
                 archive, previous_archive, "Verified production build required"
             )
             self.build()
-            self.assertEqual(json.loads(receipt.read_bytes())["schemaVersion"], 4)
+            self.assertEqual(json.loads(receipt.read_bytes())["schemaVersion"], 5)
             self.assertEqual(self.package().returncode, 0)
             self.assert_archive_payload(archive)
 
@@ -823,6 +947,64 @@ assert.equal(fs.readFileSync(file, "utf8"), "switched");
             str(self.checkout),
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_interrupted_compiler_capture_keeps_prior_receipt_and_cleans_up(self):
+        archive = self.accepted_zip()
+        prior_zip = archive.read_bytes()
+        receipt = self.deploy / RELEASE_RECEIPT
+        prior_receipt = receipt.read_bytes()
+        result = self.node(
+            "--input-type=module",
+            "--eval",
+            """
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { buildCapturedProduction } from "./util/buildProduction.mjs";
+const createWriteStream = fs.createWriteStream;
+let observed = false;
+fs.createWriteStream = (path, options) => {
+  const stream = createWriteStream(path, options);
+  if (!observed && path.includes("webvowl-compiler-source-")) {
+    observed = true;
+    stream.once("open", () => {
+      console.log("capture stream opened");
+      if (process.platform === "win32") process.emit("SIGINT");
+      else process.kill(process.pid, "SIGTERM");
+    });
+  }
+  return stream;
+};
+syncBuiltinESMExports();
+await buildCapturedProduction(process.argv[1]);
+""",
+            "--",
+            str(self.checkout),
+            timeout=15,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("capture stream opened", result.stdout)
+        self.assertIn("Production build interrupted", result.stderr)
+        self.assertEqual(receipt.read_bytes(), prior_receipt)
+        self.assertEqual(archive.read_bytes(), prior_zip)
+        self.assertEqual(list(self.stage_parent.iterdir()), [])
+
+    def test_interrupted_compiler_settles_vite_and_preserves_previous_archive(self):
+        archive = self.accepted_zip()
+        prior_zip = archive.read_bytes()
+        prior_receipt = (self.deploy / RELEASE_RECEIPT).read_bytes()
+        result = self.build_result(action="interrupt-compile", timeout=15)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Production build interrupted", result.stderr)
+        self.assertEqual(
+            (self.checkout.parent / "compiler-hook-settled").read_text(
+                encoding="utf-8"
+            ),
+            "settled",
+        )
+        self.assertEqual((self.deploy / RELEASE_RECEIPT).read_bytes(), prior_receipt)
+        self.assert_package_refusal(
+            archive, prior_zip, "Verified production build required"
+        )
 
     def measure_source(self):
         result = self.node("util/releaseSource.mjs", "--repository", str(self.checkout))

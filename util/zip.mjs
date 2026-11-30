@@ -201,6 +201,7 @@ export const createProjectArchive = async (repository, { signal } = {}) => {
         outputPath,
         sourceRevision: stage.sourceRevision,
         sourceInputSha256: stage.sourceInputSha256,
+        compilerInputSha256: stage.compilerInputSha256,
         manifestSha256: stage.manifestSha256,
         archiveSha256,
       };
@@ -230,6 +231,7 @@ if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
         byteCount,
         sourceRevision,
         sourceInputSha256,
+        compilerInputSha256,
         manifestSha256,
         archiveSha256,
       }) => {
@@ -241,6 +243,7 @@ if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
             `Approved source measurement ${sourceInputSha256} based on ${sourceRevision}`,
           );
         else console.log(`Source revision ${sourceRevision}`);
+        console.log(`Compiler inputs SHA-256 ${compilerInputSha256}`);
         console.log(`Production manifest SHA-256 ${manifestSha256}`);
         console.log(`Archive SHA-256 ${archiveSha256}`);
       },
