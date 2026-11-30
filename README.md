@@ -130,6 +130,28 @@ The ZIP command reopens the finished archive with Python and checks every member
 Operator files stay in `deploy/`.
 To package an older output directory or a development build, run the production build command from the source commit you want to release.
 
+#### Package an approved working tree
+
+When the release owner approves a working-tree build, review the changes and run `node util/releaseSource.mjs`.
+The report identifies the base Git revision and the measured working files with their SHA-256 hashes.
+Keep any saved review report outside the checkout so the report itself can stay outside the measured inputs.
+Use the approved `sourceInputSha256` for the production build.
+
+```sh
+WEBVOWL_APPROVED_SOURCE_SHA256="<approved-digest>" npm run build
+npm run zip
+```
+
+In PowerShell, use a child shell to keep the approval scoped to the build.
+
+```powershell
+pwsh -NoProfile -Command '$env:WEBVOWL_APPROVED_SOURCE_SHA256 = "<approved-digest>"; npm run build'
+npm run zip
+```
+
+The measurement covers the locked dependency declarations, working files and Vite environment inputs.
+Packaging checks the measurement again, and the build receipt records its digest separately from the base commit.
+
 ### JSON quality and producer ownership
 
 Use `npm run check:json` for a human-readable report, or `npm run --silent inspect:json` to stream version-5 NDJSON.

@@ -99,7 +99,13 @@ export async function createReleaseStage(
 ) {
   signal?.throwIfAborted();
   const build = readProductionBuild(repository);
-  const { outputDirectory, manifest, sourceRevision, manifestSha256 } = build;
+  const {
+    outputDirectory,
+    manifest,
+    sourceRevision,
+    sourceInputSha256,
+    manifestSha256,
+  } = build;
   const parent = realpathSync(stagingParent);
   const fromDeploy = relative(outputDirectory, parent);
   if (
@@ -144,6 +150,7 @@ export async function createReleaseStage(
       directory,
       entries,
       sourceRevision,
+      sourceInputSha256,
       manifestSha256,
       assertCurrent,
       cleanup,
@@ -167,12 +174,23 @@ async function main() {
   const repository = resolve(
     values.repository ?? resolve(dirname(scriptPath), ".."),
   );
-  const { directory, entries, sourceRevision, manifestSha256 } =
-    await createReleaseStage(repository, {
-      stagingParent: values["stage-parent"],
-    });
+  const {
+    directory,
+    entries,
+    sourceRevision,
+    sourceInputSha256,
+    manifestSha256,
+  } = await createReleaseStage(repository, {
+    stagingParent: values["stage-parent"],
+  });
   console.log(
-    JSON.stringify({ directory, entries, sourceRevision, manifestSha256 }),
+    JSON.stringify({
+      directory,
+      entries,
+      sourceRevision,
+      sourceInputSha256,
+      manifestSha256,
+    }),
   );
 }
 

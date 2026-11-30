@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createReadStream, renameSync } from "node:fs";
@@ -6,18 +6,19 @@ import { open, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { pipeline } from "node:stream/promises";
+import { setImmediate as waitForSignal } from "node:timers/promises";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 import { ZipArchive } from "archiver";
 
 import { createReleaseStage } from "./releaseStaging.mjs";
-import { runRepositoryPython } from "./runRepositoryPython.mjs";
+import {
+  repositoryPythonExecutable,
+  runRepositoryPython,
+} from "./runRepositoryPython.mjs";
 
 const execFileAsync = promisify(execFile);
-const pythonLauncher = fileURLToPath(
-  new URL("./runRepositoryPython.mjs", import.meta.url),
-);
 const pythonVerifier = fileURLToPath(
   new URL("./verify_release_zip.py", import.meta.url),
 );
@@ -76,6 +77,7 @@ function requirePythonReadback() {
       runRepositoryPython(["-I", "-c", "import hashlib, zipfile, zlib"]) !== 0
     )
       throw new Error("Python ZIP support is unavailable");
+    return repositoryPythonExecutable();
   } catch (error) {
     throw new Error(
       "ZIP readback requires the repository Python environment. Run npm run setup:development.",
@@ -84,15 +86,37 @@ function requirePythonReadback() {
   }
 }
 
-function verifyArchive(path, entries) {
-  const result = spawnSync(
-    process.execPath,
-    [pythonLauncher, "-I", pythonVerifier, path],
-    { input: JSON.stringify(entries), encoding: "utf8", windowsHide: true },
+async function verifyArchive(python, path, entries, signal) {
+  const child = spawn(
+    python,
+    ["-B", "-X", "utf8", "-I", pythonVerifier, path],
+    { stdio: ["pipe", "ignore", "pipe"], windowsHide: true, signal },
   );
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    const reason = result.stderr?.trim() || result.signal || result.status;
+  let processError;
+  let inputError;
+  let diagnostic = "";
+  child.on("error", (error) => {
+    processError = error;
+  });
+  child.stdin.on("error", (error) => {
+    inputError = error;
+  });
+  child.stderr.setEncoding("utf8").on("data", (chunk) => {
+    diagnostic = (diagnostic + chunk).slice(0, 2048);
+  });
+  const closed = new Promise((resolve) => {
+    child.once("close", (status, termination) =>
+      resolve({ status, termination }),
+    );
+  });
+  child.stdin.end(JSON.stringify(entries));
+  // Wait for Python to close the archive even when cancellation kills it.
+  const { status, termination } = await closed;
+  signal?.throwIfAborted();
+  if (processError) throw processError;
+  if (status !== 0 || inputError) {
+    const reason =
+      diagnostic.trim() || termination || inputError?.message || status;
     throw new Error(`ZIP readback failed: ${reason}`);
   }
 }
@@ -119,7 +143,7 @@ export const readGitMetadata = async (repository, revision = "HEAD") => {
 export const createProjectArchive = async (repository, { signal } = {}) => {
   const stage = await createReleaseStage(repository, { signal });
   try {
-    requirePythonReadback();
+    const python = requirePythonReadback();
     const { branch, shortSha } = await readGitMetadata(
       repository,
       stage.sourceRevision,
@@ -135,12 +159,20 @@ export const createProjectArchive = async (repository, { signal } = {}) => {
     try {
       const byteCount = await writeArchive(file, stage, signal);
       signal?.throwIfAborted();
-      verifyArchive(temporaryPath, stage.entries);
+      await verifyArchive(python, temporaryPath, stage.entries, signal);
       stage.assertCurrent();
+      await waitForSignal();
+      signal?.throwIfAborted();
       // Native replacement preserves the previous archive until the verified file is ready.
       renameSync(temporaryPath, outputPath);
       published = true;
-      return { archiveName, byteCount, outputPath };
+      return {
+        archiveName,
+        byteCount,
+        outputPath,
+        sourceRevision: stage.sourceRevision,
+        sourceInputSha256: stage.sourceInputSha256,
+      };
     } finally {
       await file.close();
       if (!published) await rm(temporaryPath, { force: true });
@@ -161,10 +193,14 @@ if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
   process.once("SIGTERM", interrupt);
 
   createProjectArchive(repository, { signal: cancellation.signal })
-    .then(({ archiveName, byteCount }) => {
+    .then(({ archiveName, byteCount, sourceRevision, sourceInputSha256 }) => {
       console.log(
         `Archive created successfully: ${archiveName} (${byteCount} total bytes)`,
       );
+      if (sourceInputSha256)
+        console.log(
+          `Approved source measurement ${sourceInputSha256} based on ${sourceRevision}`,
+        );
     })
     .catch((error) => {
       console.error("Error creating zip archive:", error.message);

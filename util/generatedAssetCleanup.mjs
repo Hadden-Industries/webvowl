@@ -15,6 +15,12 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve, win32 } from "node:path";
 
+import {
+  allProductionInputsAreCommitted,
+  measureReleaseSource,
+  releaseSourceApproval,
+} from "./releaseSource.mjs";
+
 export const GENERATED_ASSET_MANIFEST = ".vite/webvowl-generated-assets.json";
 const legacyManifestName = ".vite/webvowl-generated-js.json";
 const buildAttemptName = ".vite/webvowl-build-attempt";
@@ -23,6 +29,33 @@ const legacyJavaScript = /^(?:js|assets)\/[A-Za-z0-9._~-]+\.js$/u;
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const validHash = (value) =>
   typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
+const validBuildAttempt = (value) =>
+  typeof value === "string" &&
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(
+    value,
+  );
+
+function productionReceipt(bytes) {
+  if (!bytes) return undefined;
+  let receipt;
+  try {
+    receipt = JSON.parse(bytes);
+  } catch {
+    return undefined;
+  }
+  const clean =
+    receipt?.schemaVersion === 1 && receipt.sourceInputSha256 === undefined;
+  const measured =
+    receipt?.schemaVersion === 2 && validHash(receipt.sourceInputSha256);
+  return (clean || measured) &&
+    receipt.mode === "production" &&
+    validBuildAttempt(receipt.buildAttempt) &&
+    validHash(receipt.manifestSha256) &&
+    typeof receipt.sourceRevision === "string" &&
+    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(receipt.sourceRevision)
+    ? receipt
+    : undefined;
+}
 
 function outputPath(name) {
   if (
@@ -123,6 +156,7 @@ function cleanRevision(repository) {
       status
         .split("\0")
         .every((entry) => !entry || entry.startsWith("?? deploy/")) &&
+      allProductionInputsAreCommitted(repository, revision) &&
       revision === git(repository, "rev-parse", "--verify", "HEAD")
     )
       return revision;
@@ -130,6 +164,15 @@ function cleanRevision(repository) {
     // An unavailable source identity does not prevent ordinary local builds.
   }
   return undefined;
+}
+
+function matchesReleaseSource(repository, sourceRevision, sourceInputSha256) {
+  if (!sourceInputSha256) return cleanRevision(repository) === sourceRevision;
+  const current = measureReleaseSource(repository);
+  return (
+    current.sourceRevision === sourceRevision &&
+    current.sourceInputSha256 === sourceInputSha256
+  );
 }
 
 function usesReleaseConfiguration(repository, configuration) {
@@ -168,7 +211,7 @@ function ensureControlDirectory(outputDirectory, name) {
 function writeBuildControl(outputDirectory, name, bytes) {
   if (!info(outputDirectory)) mkdirSync(outputDirectory);
   ensureControlDirectory(outputDirectory, name);
-  inspectGeneratedAsset(outputDirectory, name);
+  assertOwnedBuildControl(outputDirectory, name);
   const temporaryPath = join(outputDirectory, `${name}.${randomUUID()}.tmp`);
   const descriptor = openSync(temporaryPath, "wx");
   try {
@@ -181,6 +224,17 @@ function writeBuildControl(outputDirectory, name, bytes) {
   } finally {
     if (info(temporaryPath)) unlinkSync(temporaryPath);
   }
+}
+
+function assertOwnedBuildControl(outputDirectory, name) {
+  const existing = control(outputDirectory, name);
+  if (
+    existing &&
+    !(name === buildAttemptName
+      ? validBuildAttempt(existing.toString())
+      : productionReceipt(existing))
+  )
+    throw new Error(`Refusing to overwrite unrelated build control: ${name}`);
 }
 
 // Probe existing entries read-only: filesystem case rules need not match the OS.
@@ -287,28 +341,29 @@ export function readProductionBuild(repository) {
   const root = realpathSync(repository);
   const outputDirectory = join(root, "deploy");
   const unavailable =
-    "Verified production build required. Run npm run build from a clean source commit.";
+    "Verified production build required. Run npm run build from a clean source commit or with an approved source measurement.";
   const receiptBytes = control(outputDirectory, productionReleaseName);
   const attempt = control(outputDirectory, buildAttemptName);
   const manifestBytes = control(outputDirectory, GENERATED_ASSET_MANIFEST);
   if (!receiptBytes || !attempt || !manifestBytes || gitRoot(root) !== root)
     throw new Error(unavailable);
-  const receipt = JSON.parse(receiptBytes);
+  const receipt = productionReceipt(receiptBytes);
   const manifestSha256 = sha256(manifestBytes);
   if (
-    receipt?.schemaVersion !== 1 ||
-    receipt.mode !== "production" ||
+    !receipt ||
     receipt.buildAttempt !== attempt.toString() ||
-    receipt.manifestSha256 !== manifestSha256 ||
-    typeof receipt.sourceRevision !== "string" ||
-    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(receipt.sourceRevision)
+    receipt.manifestSha256 !== manifestSha256
   )
     throw new Error(unavailable);
   const manifest = parseManifest(manifestBytes, pathIdentity(outputDirectory));
   requirePublicReleasePaths(manifest.files);
   function assertCurrent() {
     if (
-      cleanRevision(root) !== receipt.sourceRevision ||
+      !matchesReleaseSource(
+        root,
+        receipt.sourceRevision,
+        receipt.sourceInputSha256,
+      ) ||
       !receiptBytes.equals(
         control(outputDirectory, productionReleaseName) ?? Buffer.alloc(0),
       ) ||
@@ -326,6 +381,7 @@ export function readProductionBuild(repository) {
     outputDirectory,
     manifest,
     sourceRevision: receipt.sourceRevision,
+    sourceInputSha256: receipt.sourceInputSha256,
     manifestSha256,
     assertCurrent,
   };
@@ -344,6 +400,7 @@ export function createGeneratedAssetCleanupPlugin({
   let buildAttempt;
   let releaseRepository;
   let sourceRevision;
+  let sourceInputSha256;
   let enabled = false;
   let active = false;
   let wroteBundle = false;
@@ -437,6 +494,7 @@ export function createGeneratedAssetCleanupPlugin({
       buildAttempt = undefined;
       releaseRepository = undefined;
       sourceRevision = undefined;
+      sourceInputSha256 = undefined;
       if (!enabled) return;
       if (
         configuration.command === "build" &&
@@ -446,6 +504,7 @@ export function createGeneratedAssetCleanupPlugin({
         if (repository && outputDirectory === join(repository, "deploy"))
           releaseRepository = repository;
         if (releaseRepository || control(outputDirectory, buildAttemptName)) {
+          assertOwnedBuildControl(outputDirectory, productionReleaseName);
           // An attempt stays distinct even when two builds produce identical manifests.
           // A competing or failed build cannot resume the old production receipt.
           buildAttempt = randomUUID();
@@ -460,8 +519,24 @@ export function createGeneratedAssetCleanupPlugin({
           !configuration.build.ssr &&
           !configuration.build.lib &&
           usesReleaseConfiguration(releaseRepository, configuration)
-        )
-          sourceRevision = cleanRevision(releaseRepository);
+        ) {
+          const approved = process.env[releaseSourceApproval];
+          if (approved === undefined) {
+            sourceRevision = cleanRevision(releaseRepository);
+          } else {
+            if (!validHash(approved))
+              throw new Error(
+                `${releaseSourceApproval} must be a lowercase SHA-256 digest`,
+              );
+            const measured = measureReleaseSource(releaseRepository);
+            if (approved !== measured.sourceInputSha256)
+              throw new Error(
+                "Approved release source digest does not match the current source",
+              );
+            sourceRevision = measured.sourceRevision;
+            sourceInputSha256 = measured.sourceInputSha256;
+          }
+        }
       }
       identity = pathIdentity(outputDirectory);
       previousBytes = control(outputDirectory, manifestName);
@@ -515,6 +590,17 @@ export function createGeneratedAssetCleanupPlugin({
       handler(error) {
         active = false;
         if (error || !outputDirectory || !wroteBundle) return;
+        if (
+          sourceInputSha256 &&
+          !matchesReleaseSource(
+            releaseRepository,
+            sourceRevision,
+            sourceInputSha256,
+          )
+        )
+          throw new Error(
+            "Approved release source changed during the production build",
+          );
         if (
           buildAttempt &&
           control(outputDirectory, buildAttemptName)?.toString() !==
@@ -625,17 +711,19 @@ export function createGeneratedAssetCleanupPlugin({
         }
         if (
           sourceRevision &&
-          sourceRevision === cleanRevision(releaseRepository) &&
+          (sourceInputSha256 ||
+            sourceRevision === cleanRevision(releaseRepository)) &&
           manifest.files.includes("index.html")
         ) {
           writeBuildControl(
             outputDirectory,
             productionReleaseName,
             JSON.stringify({
-              schemaVersion: 1,
+              schemaVersion: sourceInputSha256 ? 2 : 1,
               mode: configuration.mode,
               buildAttempt,
               sourceRevision,
+              sourceInputSha256,
               manifestSha256: sha256(manifestBytes),
             }) + "\n",
           );

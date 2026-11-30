@@ -35,7 +35,7 @@ LOCAL_ONLY = {
 }
 
 FIXTURE_BUILD = """
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "vite";
 import { viteStaticCopy } from "vite-plugin-static-copy";
@@ -54,15 +54,24 @@ await build({
       name: "fixture-application-output",
       buildStart() {
         for (const name of ["assets/theme.css", "assets/workers/Lazy.js", "benchmark.json", "licenses/notice.txt"]) {
+          const source = join(root, "inputs", name);
+          if (!existsSync(source)) continue;
           this.emitFile({
             type: "asset",
             fileName: name,
-            source: readFileSync(join(root, "inputs", name)),
+            source: readFileSync(source),
           });
+        }
+        for (const [input, output] of [["reviewed.css", "Reviewed.css"], ["ignored.iml", "Ignored.iml"]]) {
+          const added = join(root, "src", input);
+          if (existsSync(added))
+            this.emitFile({ type: "asset", fileName: "static/" + output, source: readFileSync(added) });
         }
       },
       writeBundle() {
         if (action === "fail") throw new Error("deliberate production writer failure");
+        if (action === "change-source")
+          writeFileSync(join(root, "inputs/assets/theme.css"), "/* changed by concurrent editor */");
       },
     },
     ...viteStaticCopy({
@@ -118,6 +127,7 @@ class ReleaseZipTests(unittest.TestCase):
         self.deploy = self.checkout / "deploy"
         self.env = os.environ.copy()
         self.env.pop("NODE_ENV", None)
+        self.env.pop("WEBVOWL_APPROVED_SOURCE_SHA256", None)
         # Use the project's tracked ignore rules without writing fixture configuration.
         self.env.update(
             {
@@ -182,8 +192,8 @@ class ReleaseZipTests(unittest.TestCase):
             timeout=45,
         )
 
-    def build(self, mode="production", action="write"):
-        result = self.node(
+    def build_result(self, mode="production", action="write"):
+        return self.node(
             "--input-type=module",
             "--eval",
             FIXTURE_BUILD,
@@ -192,6 +202,9 @@ class ReleaseZipTests(unittest.TestCase):
             mode,
             action,
         )
+
+    def build(self, mode="production", action="write"):
+        result = self.build_result(mode, action)
         if action == "fail":
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("deliberate production writer failure", result.stderr)
@@ -356,6 +369,153 @@ class ReleaseZipTests(unittest.TestCase):
             path, previous_bytes, "Verified production build required"
         )
 
+    def test_production_build_refuses_an_unapproved_measurement(self):
+        (self.checkout / "inputs/assets/theme.css").write_bytes(b"/* changed source */")
+        self.env["WEBVOWL_APPROVED_SOURCE_SHA256"] = "1" * 64
+        outcome = self.build_result()
+        self.assertNotEqual(outcome.returncode, 0)
+        self.assertIn("Approved release source digest does not match", outcome.stderr)
+
+    def test_ignored_source_input_cannot_be_misattributed_to_head(self):
+        output = self.accepted_zip()
+        previous_bytes = output.read_bytes()
+        ignored = self.checkout / "src/ignored.iml"
+        ignored.parent.mkdir()
+        ignored.write_bytes(b"ignored asset input")
+        self.assertEqual(self.git("check-ignore", "src/ignored.iml"), "src/ignored.iml")
+        self.assertEqual(
+            self.git("status", "--porcelain", "--untracked-files=all"),
+            "?? deploy/.htaccess",
+        )
+
+        self.build()
+        self.assertEqual(
+            (self.deploy / "static/Ignored.iml").read_bytes(), ignored.read_bytes()
+        )
+        self.assert_package_refusal(
+            output, previous_bytes, "Verified production build required"
+        )
+        measurement = self.measure_source()
+        self.assertIn(
+            {
+                "path": "src/ignored.iml",
+                "sha256": hashlib.sha256(ignored.read_bytes()).hexdigest(),
+            },
+            measurement["files"],
+        )
+
+    def test_unowned_release_control_collision_preserves_exact_bytes(self):
+        for name, data in [
+            ("webvowl-build-attempt", b"my retained operator record\r\n"),
+            ("webvowl-production-release.json", b'{"authority":"operator"}\n'),
+        ]:
+            with self.subTest(name=name):
+                path = self.deploy / ".vite" / name
+                path.write_bytes(data)
+                result = self.build_result()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(
+                    "Refusing to overwrite unrelated build control", result.stderr
+                )
+                self.assertEqual(path.read_bytes(), data)
+                path.unlink()
+
+    def measure_source(self):
+        result = self.node("util/releaseSource.mjs", "--repository", str(self.checkout))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_approved_working_bytes_and_additions_and_deletions_reach_the_zip(self):
+        output = self.accepted_zip()
+        changed = b".fixture { color: rebeccapurple }\n"
+        theme = "assets/theme.css"
+        removed = "assets/workers/Lazy.js"
+        (self.checkout / "inputs" / theme).write_bytes(changed)
+        (self.checkout / "inputs" / removed).unlink()
+        added = self.checkout / "src/reviewed.css"
+        added.parent.mkdir()
+        added.write_bytes(b"/* staged reviewed addition */\n")
+        self.git("add", "src/reviewed.css")
+        real_index = self.checkout / ".git/index"
+        index_bytes = real_index.read_bytes()
+        commit = self.git("rev-parse", "HEAD")
+
+        measurement = self.measure_source()
+        files = {entry["path"]: entry["sha256"] for entry in measurement["files"]}
+        self.assertEqual(files[f"inputs/{theme}"], hashlib.sha256(changed).hexdigest())
+        self.assertIsNone(files[f"inputs/{removed}"])
+        self.assertEqual(
+            files["src/reviewed.css"], hashlib.sha256(added.read_bytes()).hexdigest()
+        )
+        self.assertEqual(measurement["sourceRevision"], commit)
+        self.assertFalse(any(name.startswith("deploy/") for name in files))
+        digest = measurement["sourceInputSha256"]
+        self.assertNotEqual(digest, commit)
+
+        self.env["WEBVOWL_APPROVED_SOURCE_SHA256"] = digest
+        self.build()
+        del self.env["WEBVOWL_APPROVED_SOURCE_SHA256"]
+        result = self.package()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        published = json.loads(result.stdout)
+        self.assertEqual(Path(published["outputPath"]), output)
+        self.assertEqual(published["sourceRevision"], commit)
+        self.assertEqual(published["sourceInputSha256"], digest)
+        expected = PUBLIC_PAYLOAD | {
+            theme: changed,
+            "static/Reviewed.css": added.read_bytes(),
+        }
+        del expected[removed]
+        self.assert_archive_payload(output, expected)
+        self.assertEqual(real_index.read_bytes(), index_bytes)
+        self.assertEqual(self.git("rev-parse", "HEAD"), commit)
+        self.assertEqual(
+            (self.deploy / "operator.txt").read_bytes(), LOCAL_ONLY["operator.txt"]
+        )
+
+    def test_measured_source_changes_before_during_and_after_build_refuse_publication(
+        self,
+    ):
+        output = self.accepted_zip()
+        initial_archive = output.read_bytes()
+        theme = self.checkout / "inputs/assets/theme.css"
+        theme.write_bytes(b"/* first measured edit */")
+        self.env["WEBVOWL_APPROVED_SOURCE_SHA256"] = self.measure_source()[
+            "sourceInputSha256"
+        ]
+        theme.write_bytes(b"/* edit after review */")
+        prior_to_build = self.build_result()
+        self.assertNotEqual(prior_to_build.returncode, 0)
+        self.assertIn(
+            "Approved release source digest does not match", prior_to_build.stderr
+        )
+        self.assert_package_refusal(
+            output, initial_archive, "Verified production build required"
+        )
+
+        bytes_written_during_build = theme.read_bytes()
+        self.env["WEBVOWL_APPROVED_SOURCE_SHA256"] = self.measure_source()[
+            "sourceInputSha256"
+        ]
+        during_build = self.build_result(action="change-source")
+        self.assertNotEqual(during_build.returncode, 0)
+        self.assertIn(
+            "Approved release source changed during the production build",
+            during_build.stderr,
+        )
+        self.assert_package_refusal(
+            output, initial_archive, "Verified production build required"
+        )
+
+        # Recover with the known source bytes that were emitted before the fixture changed them.
+        theme.write_bytes(bytes_written_during_build)
+        self.env["WEBVOWL_APPROVED_SOURCE_SHA256"] = self.measure_source()[
+            "sourceInputSha256"
+        ]
+        self.build()
+        theme.write_bytes(b"/* changed after a successful production build */")
+        self.assert_package_refusal(output, initial_archive, "Source or build changed")
+
     def test_new_source_revision_cannot_label_an_old_production_build(self):
         path = self.accepted_zip()
         previous_bytes = path.read_bytes()
@@ -516,6 +676,41 @@ assert.deepEqual(results[0], results[1]);
         self.assertEqual(path.read_bytes(), previous_bytes)
         self.assertEqual(list(self.checkout.glob("webvowl-*.zip")), [path])
         self.assertEqual(list(self.stage_parent.iterdir()), [])
+
+    def test_cancellation_while_python_has_archive_open_preserves_previous_archive(
+        self,
+    ):
+        path = self.accepted_zip()
+        previous_bytes = path.read_bytes()
+        running_readback = """
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import { createProjectArchive } from "./util/zip.mjs";
+const cancellation = new AbortController();
+const spawn = childProcess.spawn;
+childProcess.spawn = function(executable, args, options) {
+  if (!args.some((arg) => arg.endsWith("verify_release_zip.py")))
+    return spawn.call(this, executable, args, options);
+  const reader = [
+    "import sys, threading, zipfile",
+    "with zipfile.ZipFile(sys.argv[1]) as archive:",
+    "    assert archive.infolist()",
+    "    print('archive opened', file=sys.stderr, flush=True)",
+    "    threading.Event().wait()",
+  ].join("\\n");
+  const child = spawn.call(this, executable, ["-I", "-B", "-c", reader, args.at(-1)], options);
+  child.stderr.once("data", (chunk) => {
+    if (chunk.toString().includes("archive opened"))
+      cancellation.abort(new Error("cancelled during readback"));
+  });
+  return child;
+};
+syncBuiltinESMExports();
+await createProjectArchive(process.argv[1], { signal: cancellation.signal });
+"""
+        self.assert_package_refusal(
+            path, previous_bytes, "cancelled during readback", running_readback
+        )
 
 
 class IndependentZipReadbackTests(unittest.TestCase):

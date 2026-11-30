@@ -113,7 +113,7 @@ export function readOwned(root, path, maximum = limits.fileBytes) {
 }
 
 // Non-source assets can be large. Hash them in fixed storage instead of buffering them.
-function hashOwned(root, path) {
+export function hashOwned(root, path, buffer = Buffer.alloc(65536)) {
   safePath(path);
   let target = root;
   for (const part of ["", ...path.split("/")]) {
@@ -127,8 +127,7 @@ function hashOwned(root, path) {
   try {
     const before = fstatSync(descriptor);
     if (!before.isFile()) throw new Error(`Non-file input:${path}`);
-    const hash = createHash("sha256"),
-      buffer = Buffer.alloc(65536);
+    const hash = createHash("sha256");
     let size;
     while ((size = readSync(descriptor, buffer, 0, buffer.length, null)))
       hash.update(buffer.subarray(0, size));
