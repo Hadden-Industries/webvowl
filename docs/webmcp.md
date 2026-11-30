@@ -2,12 +2,22 @@
 
 [Back to README](../README.md)
 
-On a browser that offers the experimental WebMCP host API, a WebVOWL page registers sixteen tools an agent can call.
-They share the human interface's non-editing actions: load, summarize, search, inspect details, select and arrange drawn elements, change the view, tune display modes and distances, reset, share the view settings, and export SVG, saved VOWL JSON, Turtle or LaTeX.
+On a browser that offers the experimental WebMCP host API, a WebVOWL page registers seventeen tools an agent can call.
+They use the same operations as the human interface.
 
 This is experimental and entirely optional.
 A browser without the API is an ordinary WebVOWL page with nothing missing and nothing logged, because an absent API is not a fault.
 Only a top-level page registers anything: a WebVOWL page inside an iframe does not read the API at all, and never inspects or proxies the document that embeds it.
+
+## Available tools
+
+- Open a source with `load_ontology` or stop a pending load with `cancel_ontology_load`.
+- Explore ontology contents with `get_ontology_summary`, `find_ontology_elements` and `get_ontology_element_details`.
+- Show or clear a temporary neighborhood with `reveal_ontology_neighborhood` and `clear_ontology_neighborhood`.
+- Inspect the drawing with `get_visualization_state` and `get_visualization_arrangement`.
+  To select, move or pin elements, use `select_visualization_element` and `set_visualization_arrangement`.
+- Change display settings and layout with `set_visualization_view`, `set_visualization_modes` and `set_layout_distances`, or reset the view with `reset_visualization`.
+- Create a file with `export_visualization` or retrieve a remote source and view link with `get_visualization_share_link`.
 
 ## Change the visualization
 
@@ -33,13 +43,29 @@ Turtle export uses the existing generator; this integration does not certify or 
 
 ## Privacy and exported files
 
-Ontology content is fetched and parsed by the page in your browser; nothing is uploaded anywhere by this application.
-An export is a browser-local artifact reachable through an object URL that the page retires when it is superseded or the page goes away.
+Parsing takes place in the browser, and the bytes of a local file or supplied root text stay there.
+The shipped application enables the Hadden Industries ontology cache for remote OWL, including remote imports in local sources.
+WebVOWL can consult the provider catalog and look up a source by digest before trying a credential-omitting direct download.
+An unreadable network or CORS response can cause a materialization request containing the exact source URL, including its query and fragment.
+A saved-source check sends the URL and check mode.
+Use eligible public source addresses free of credentials and secrets.
+Remote canonical VOWL JSON uses direct acquisition.
+The [ontology cache consumer guide](ontology-cache/consumer.md) explains the provider policy and operator-controlled direct-only mode.
 
-Retrieving the file is a manual download, and whether a particular agent client can attach that download to its conversation is that client's behaviour, not something this page can promise.
-Only the latest export remains available.
-Export tool results contain bounded metadata, never exported document content or object URLs.
-SVG results include dimensions, layout outcome, source identity and SHA-256.
+`export_visualization` produces SVG by default.
+Its `format` options are `svg`, `vowl-json`, `turtle` and `latex`.
+Download the latest browser-local artifact from **Export**.
+A successful replacement or closing the page retires its download link.
+Whether an agent can attach the file to its conversation depends on the client.
+
+The tool returns bounded file metadata with the format, filename, media type, byte length, load generation and SHA-256 digest of the downloaded bytes.
+SVG results also include viewport dimensions, layout outcome and a page-local view recipe ID.
+
+The source URL or display name can appear in the SVG's embedded view recipe and in LaTeX comments.
+A share link can carry the remote source URL, including its query and fragment.
+Review the file or link before distributing it.
+
+Use the human **Download original bytes** action in **Export** to retrieve a retained input document as received.
 
 ## Application controller
 
@@ -47,6 +73,7 @@ The tools and the human interface call the same `WebVowlController`.
 There is no legacy callback route, no compatibility adapter, and no second transport for loading or exporting; an architecture test fails the build if one appears.
 
 For an application-level embedding, `app.getWebVowlController()` returns the controller.
+A direct call to `controller.exportVisualization()` saves canonical VOWL JSON.
 The concrete renderer and options entry points were removed deliberately and have no aliases.
 
 ### Wait for a load or node ordering

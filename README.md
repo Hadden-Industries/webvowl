@@ -16,6 +16,7 @@ Load an ontology, inspect its structure, and export a figure for a paper, lectur
 2. Search for a class or property, select it to inspect its details, and use **Filter** and zoom to explore the graph.
 3. Use **Export** to save SVG for a figure or VOWL JSON for reopening the visualization.
    Turtle and LaTeX exports are also available, marked **alpha**.
+   Use **Download original bytes** to save a retained input document as received.
 
 > [!TIP]
 > If a remote ontology cannot load because its host blocks browser requests (CORS), download the file and upload it through **Ontology**.
@@ -26,11 +27,24 @@ This Hadden Industries continuation moves ontology ingestion and VOWL conversion
 The application can therefore run on **purely static hosting**: a university ontologist can publish it on an existing static website without asking IT to provision and maintain a dedicated Java backend.
 
 No Java conversion service, Docker, or server-side Node.js process is required to serve the built application.
-Local files are parsed in the browser; URL loading still depends on the source host's access rules.
+Local files are parsed in the browser.
+
+### Ontology sources and privacy
+
+The shipped application enables the Hadden Industries ontology cache for remote OWL sources.
+WebVOWL can consult its catalog and look up a source by digest before trying a direct download with browser credentials omitted.
+An unreadable network or CORS response can cause WebVOWL to send the exact source URL to the cache provider for materialization.
+A saved-source check sends the URL and check mode.
+These URLs can include the query and fragment, so use eligible public sources with no secrets in the address.
+
+Local root file bytes stay in the browser.
+Remote imports declared by a local OWL file can follow the same cache path as a remote OWL root.
+A remote canonical VOWL JSON file is fetched directly.
+The [ontology cache consumer guide](docs/ontology-cache/consumer.md) explains the provider policy, **Ontology overview** controls and the operator's direct-only option.
 
 ## Work with an agent
 
-WebVOWL exposes **16 structured tools** through [WebMCP](https://developer.chrome.com/docs/ai/webmcp), letting a compatible browser agent load, summarize, search, reveal temporary neighbourhoods, inspect, frame, arrange, and export the same graph you see.
+WebVOWL exposes **17 structured tools** through [WebMCP](https://developer.chrome.com/docs/ai/webmcp), letting a compatible browser agent load an ontology, cancel a load, and summarize, search, inspect, arrange or export the same graph you see.
 Human controls and agent tools share the same application operations, so you can continue exploring the result yourself.
 
 Ask your agent to:

@@ -12,6 +12,12 @@ export async function canonicalControllerHarness({
   nodeCountAdjustmentClock,
   requestOntologyCreation,
   wrapRuntime = (runtime) => runtime,
+  visualizationArtifactService,
+  graphLayoutSettler = {
+    async waitForSettledGraphLayout() {
+      return { status: "settled", reason: "test-fixture" };
+    },
+  },
 } = {}) {
   const double = createCanonicalRenderedGraphRuntimeDouble({
     svgSnapshot: {
@@ -71,7 +77,7 @@ export async function canonicalControllerHarness({
       cache: { enabled: false },
     }),
     applicationUrl: "https://example.test/webvowl/",
-    visualizationArtifactService: {
+    visualizationArtifactService: visualizationArtifactService ?? {
       async createVisualizationArtifact(value, { signal } = {}) {
         signal?.throwIfAborted();
         artifacts.push(value);
@@ -84,11 +90,7 @@ export async function canonicalControllerHarness({
       },
       dispose() {},
     },
-    graphLayoutSettler: {
-      async waitForSettledGraphLayout() {
-        return { status: "settled", reason: "test-fixture" };
-      },
-    },
+    graphLayoutSettler,
     waitForDocumentFonts: () => fontGate?.promise ?? Promise.resolve(),
     waitForBrowserPaint: async () => {},
   });

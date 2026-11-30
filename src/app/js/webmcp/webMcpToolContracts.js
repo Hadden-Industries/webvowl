@@ -41,6 +41,7 @@ const ONTOLOGY_TEXT_FORMAT_KEYS = Object.freeze(
 );
 
 const VISIBILITY_FILTER_VALUES = Object.freeze(["show", "hide"]);
+const DEFAULT_EXPORT_VISUALIZATION_FORMAT = "svg";
 
 // A location an agent may name. Long enough for a real IRI, short enough that a
 // listing cannot be used to smuggle a payload.
@@ -491,8 +492,8 @@ export const WEB_MCP_TOOL_DEFINITIONS = Object.freeze([
         format: Object.freeze({
           type: "string",
           enum: Object.freeze(["svg", "vowl-json", "turtle", "latex"]),
-          default: "svg",
-          description: "Artifact format, matching the Export menu.",
+          default: DEFAULT_EXPORT_VISUALIZATION_FORMAT,
+          description: "Format for the browser-local artifact.",
         }),
         filename: Object.freeze({
           type: "string",
@@ -1302,7 +1303,7 @@ export function normalizeExportVisualizationToolInput(toolInput = {}) {
 
   const format =
     toolInput.format === undefined
-      ? "svg"
+      ? DEFAULT_EXPORT_VISUALIZATION_FORMAT
       : assertEnumMember(toolInput.format, "format", [
           "svg",
           "vowl-json",
@@ -1330,9 +1331,8 @@ export function normalizeExportVisualizationToolInput(toolInput = {}) {
                 ]),
         }
       : {};
-  if (toolInput.format !== undefined) {
-    exportRequest.format = format;
-  }
+  // The shared controller has a separate default for direct embedding calls.
+  exportRequest.format = format;
   if (
     (format === "vowl-json" || format === "turtle") &&
     (toolInput.settleTimeoutMs !== undefined ||

@@ -1265,6 +1265,7 @@ describe("export_visualization input normalization", () => {
   });
   test("applies the advertised defaults", () => {
     expect(normalizeExportVisualizationToolInput({})).toEqual({
+      format: "svg",
       settleTimeoutMs: 12000,
       onTimeout: "fail",
     });
