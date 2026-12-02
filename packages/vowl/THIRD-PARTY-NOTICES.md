@@ -5,7 +5,7 @@ The following resolved runtime dependency closure retains its original grants an
 Distinct installed versions are listed separately.
 Dependencies are installed separately; these notices do not relicense them.
 
-owlapi is selected by the native dependency reference `npm:@hadden-industries/owlapi@0.1.0`, preserving public `owlapi/*` imports.
+owlapi is selected by the native dependency reference `npm:@hadden-industries/owlapi@>=0.1.0`, preserving public `owlapi/*` imports.
 
 ## @digitalbazaar/http-client@4.4.0
 

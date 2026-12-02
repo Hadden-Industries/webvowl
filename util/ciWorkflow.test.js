@@ -1,5 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
 import { ubuntuRunner } from "./runnerPolicy.mjs";
 import { syncActionVersions } from "./syncActionVersions.mjs";
@@ -17,6 +26,93 @@ const gate = workflow.jobs.required.steps.find((step) =>
 
 test("each workflow uses the action pins from the shared catalog", () => {
   expect(() => syncActionVersions()).not.toThrow();
+});
+
+const oldPin = { tag: "v1.0.0", revision: "a".repeat(40) };
+const newPin = { tag: "v1.1.0", revision: "b".repeat(40) };
+
+function versionedWorkflow(step, job = step) {
+  return `on:
+  workflow_dispatch:
+    inputs:
+      uses:
+        type: string
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      uses: actions/example@${oldPin.revision}
+    steps:
+      - uses: actions/example@${step.revision} # ${step.tag}
+      - { uses: actions/example@${step.revision} } # ${step.tag}
+      - uses: >- # ${step.tag}
+          actions/example@${step.revision}
+        with: {key: value}
+  flow:
+    runs-on: ubuntu-latest
+    steps: [
+      {uses: actions/example@${step.revision}}, # ${step.tag}
+      {uses: actions/example@${step.revision}} # ${step.tag}
+    ]
+  reuse:
+    uses: actions/example/.github/workflows/reusable.yml@${job.revision} # ${job.tag}
+`;
+}
+
+function withActionPins(source, check) {
+  const root = mkdtempSync(join(tmpdir(), "webvowl-action-pins-"));
+  const directory = pathToFileURL(root + sep);
+  try {
+    mkdirSync(new URL("workflows/", directory));
+    const catalog = new URL("action-versions.json", directory);
+    const workflowFile = new URL(
+      "workflows/release%23nightly%25.yml",
+      directory,
+    );
+    writeFileSync(
+      catalog,
+      JSON.stringify({
+        schemaVersion: 1,
+        actions: { "actions/example": oldPin },
+      }),
+    );
+    writeFileSync(workflowFile, source);
+    check({ directory, catalog, workflowFile });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("the action catalog adopts consistent proposed pins and projects only action references", () => {
+  const proposed = versionedWorkflow(newPin);
+  withActionPins(proposed, ({ directory, catalog, workflowFile }) => {
+    expect(() => syncActionVersions({ directory })).toThrow(/drift/);
+    syncActionVersions({ directory, mode: "adopt" });
+    expect(JSON.parse(readFileSync(catalog, "utf8")).actions).toEqual({
+      "actions/example": newPin,
+    });
+    expect(readFileSync(workflowFile, "utf8")).toBe(proposed);
+    writeFileSync(
+      workflowFile,
+      versionedWorkflow(oldPin).replace(`} # ${oldPin.tag}`, "}"),
+    );
+    syncActionVersions({ directory, mode: "write" });
+    expect(readFileSync(workflowFile, "utf8")).toBe(proposed);
+    syncActionVersions({ directory });
+  });
+});
+
+test("action adoption rejects inconsistent workflow proposals before writing", () => {
+  withActionPins(
+    versionedWorkflow(newPin, oldPin),
+    ({ directory, catalog }) => {
+      const original = readFileSync(catalog, "utf8");
+      expect(() => syncActionVersions({ directory, mode: "adopt" })).toThrow(
+        /disagree/,
+      );
+      expect(readFileSync(catalog, "utf8")).toBe(original);
+    },
+  );
 });
 
 test("each workflow projects its Ubuntu selectors from the same release", () => {

@@ -1,11 +1,13 @@
 # OwlAPI dependency selection
 
 The root [package.json](../package.json) field `dependencies.owlapi` is the only editable source selector for the application and `packages/vowl`.
-It accepts either `npm:PACKAGE_NAME@EXACT_VERSION` or `git+https://github.com/Hadden-Industries/owlapi.git#FULL_40_CHARACTER_COMMIT`.
+Use `npm:PACKAGE_NAME@VERSION` for an exact registry version or `npm:PACKAGE_NAME@>=VERSION` for a minimum.
+For a Git source, use `git+https://github.com/Hadden-Industries/owlapi.git#FULL_40_CHARACTER_COMMIT`.
 The root native npm override `owlapi: "$owlapi"` makes the private workspace's `owlapi: "*"` dependency resolve to that same selection.
 The local import name remains `owlapi` for either source.
 
-The generated lockfile records resolution and archive integrity; do not edit those records by hand.
+The generated lockfile records the exact resolution and archive integrity used by `npm ci`.
+When you refresh the lockfile, npm can select a newer release that satisfies a minimum-version declaration.
 This reuses the registry alias integration that preceded commit `4ef3e7c5`, rather than introducing a new package resolver.
 Existing WebVOWL loading and profile deadlines remain explicit consumer policy.
 
@@ -50,8 +52,9 @@ The source transition requires no Vite alias, sibling repository link, vendored 
 Run the full relevant tests and checked production build before deployment; focused package checks alone do not establish browser compatibility or performance.
 Ordinary browser loading and the real large-ontology path need browser verification.
 
-The [consumer test](../src/owlapiConsumerBoundary.architecture.test.js) reads the selected source from the root manifest and verifies its generated lock and installed metadata.
-It then fetches that source with npm's bundled package fetcher, as installation does, without lifecycle scripts.
+The [consumer test](../src/owlapiConsumerBoundary.architecture.test.js) verifies that the lockfile matches the root selector.
+For registry aliases, it checks that the locked package name and version satisfy the declaration.
+It fetches the exact locked source with npm's bundled package fetcher and verifies the installed package with lifecycle scripts disabled.
 A registry version's archive must match the generated lock's SHA-512 integrity.
 
 A Git commit is packed with npm's own file selection; npm compares no integrity for Git dependencies ([npm/rfcs#525](https://github.com/npm/rfcs/pull/525)), so the commit itself is the source's identity.

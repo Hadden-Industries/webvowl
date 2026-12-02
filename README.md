@@ -183,12 +183,16 @@ For comparisons of controller state, view signatures, or archived byte views, se
 The root [package.json](package.json) owns the versions for dependencies shared by the application and the private VOWL workspace.
 The workspace declares those dependencies with `*` and resolves the selections recorded in the root npm lockfile.
 Declare VOWL-only dependencies in [its workspace manifest](packages/vowl/package.json).
+The root `picomatch` declaration selects upstream releases in the supported 4.x range.
+The toolchain tests verify the package that Markdown Quality, Vite, Stylelint, and Dependency Cruiser resolve.
 
 ### Select and verify the OwlAPI dependency
 
 Application and VOWL consumers use the `owlapi` import name.
-Set `dependencies.owlapi` in the root [package.json](package.json) to `npm:PACKAGE_NAME@EXACT_VERSION` for a registry package, or `git+https://github.com/Hadden-Industries/owlapi.git#FULL_40_CHARACTER_COMMIT` for a Git source.
+Set `dependencies.owlapi` in the root [package.json](package.json) to `npm:PACKAGE_NAME@VERSION` for an exact registry version or `npm:PACKAGE_NAME@>=VERSION` for a minimum.
+For a Git source, use `git+https://github.com/Hadden-Industries/owlapi.git#FULL_40_CHARACTER_COMMIT`.
 The root override and private VOWL workspace inherit that selection.
+`npm ci` installs the exact archive recorded in `package-lock.json`.
 
 Regenerate the root lock, then run `npm ci --ignore-scripts` and the consumer checks.
 See [OwlAPI dependency selection](docs/owlapi-git-adoption.md) for payload verification and lock maintenance.

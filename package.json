@@ -2,7 +2,8 @@
   "name": "webvowl",
   "version": "2.0.0",
   "patchedDependencies": {
-    "bcp-47@3.0.0": "patches/bcp-47@3.0.0.patch"
+    "bcp-47@3.0.0": "patches/bcp-47@3.0.0.patch",
+    "deepmerge@4.3.1": "patches/deepmerge@4.3.1.patch"
   },
   "type": "module",
   "workspaces": [
@@ -15,7 +16,7 @@
     "ajv": "8.20.0",
     "canonicalize": "5.1.0",
     "d3": "^7.9.2",
-    "owlapi": "npm:@hadden-industries/owlapi@0.1.0"
+    "owlapi": "npm:@hadden-industries/owlapi@>=0.1.0"
   },
   "devDependencies": {
     "@eslint/js": ">=10.0.1",
@@ -23,13 +24,13 @@
     "@hadden-industries/markdown-quality": ">=3.0.4",
     "@oddbird/popover-polyfill": ">=0.7.3",
     "archiver": ">=8.0.0",
-    "deepmerge": "file:tooling/vendor/deepmerge",
     "dependency-cruiser": ">=18.8.0",
     "eslint": ">=10.16.0",
     "eslint-plugin-compat": ">=7.0.2",
     "globals": ">=17.15.0",
     "html-validate": ">=11.24.0",
     "jest": ">=30.5.2",
+    "picomatch": "^4.0.7",
     "prettier": ">=3.10.1",
     "stylelint": ">=18.1.0",
     "stylelint-config-clean-order": ">=10.0.0",
@@ -92,7 +93,6 @@
       "katex": "0.19.1"
     },
     "owlapi": "$owlapi",
-    "deepmerge": "$deepmerge",
     "glob@^10 || ^13": "15.0.0",
     "minimatch@>=7.0.0 <11.0.1": "11.0.10",
     "@istanbuljs/load-nyc-config": {

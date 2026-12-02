@@ -17,6 +17,8 @@ Reuse checks the observed image family and requires the expected GitHub labels f
 
 The [action version catalog](../.github/action-versions.json) owns each workflow action's release tag and commit SHA.
 Apply approved version updates to the catalog and run `node util/syncActionVersions.mjs --write` to regenerate the literal `uses` references.
+Run `node util/syncActionVersions.mjs --adopt` in the checkout for a reviewed Dependabot proposal.
+The command records workflow SHAs and tag comments in the catalog when every reference to an action agrees.
 The workflow tests check that those references agree with the catalog.
 
 ## Determine which checks apply

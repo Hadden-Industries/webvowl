@@ -36,12 +36,26 @@ const LOCKED_PACKAGE = JSON.parse(readFileSync(PACKAGE_LOCK_PATH, "utf8"))
   .packages["node_modules/owlapi"];
 const npmRequire = createRequire(process.env.npm_execpath);
 const parsePackageSpecifier = npmRequire("npm-package-arg");
-const exactPackageCoordinate = (specifier) => {
+const { satisfies, valid } = npmRequire("semver");
+const archiveIntegrity = /^sha512-[A-Za-z0-9+/]+={0,2}$/u;
+const registryPackageSelection = (specifier) => {
   try {
     const parsed = parsePackageSpecifier.resolve("owlapi", specifier, ROOT);
-    return parsed.type === "alias" && parsed.subSpec.type === "version"
-      ? { name: parsed.subSpec.name, version: parsed.subSpec.fetchSpec }
-      : undefined;
+    if (parsed.type !== "alias") {
+      return undefined;
+    }
+    const { type, fetchSpec, name } = parsed.subSpec;
+    if (type === "version") {
+      return { name, version: fetchSpec };
+    }
+    if (
+      type === "range" &&
+      fetchSpec.startsWith(">=") &&
+      valid(fetchSpec.slice(2).trim())
+    ) {
+      return { name, range: fetchSpec };
+    }
+    return undefined;
   } catch {
     return undefined;
   }
@@ -59,14 +73,29 @@ const immutableGitCoordinate = (specifier) => {
 // npm verifies a registry archive by its lockfile integrity, but compares none
 // for a Git dependency, whose identity is its commit (npm/rfcs#525).
 const trustedArchiveRequest = (specifier, lockedPackage) => {
-  if (exactPackageCoordinate(specifier)) {
-    return { spec: lockedPackage.resolved, integrity: lockedPackage.integrity };
+  const registry = registryPackageSelection(specifier);
+  if (registry) {
+    const { name, version, resolved, integrity } = lockedPackage ?? {};
+    const versionMatches = registry.range
+      ? satisfies(version, registry.range)
+      : version === registry.version;
+    if (
+      name !== registry.name ||
+      !versionMatches ||
+      !/^https:\/\//u.test(resolved) ||
+      !archiveIntegrity.test(integrity)
+    ) {
+      throw new Error(
+        `The locked registry archive does not match ${specifier}`,
+      );
+    }
+    return { spec: resolved, integrity };
   }
   if (immutableGitCoordinate(specifier)) {
     return { spec: lockedPackage.resolved, integrity: undefined };
   }
   throw new Error(
-    `${specifier} is not an exact registry version or immutable Git commit`,
+    `Expected a registry alias with a version or minimum, or an immutable Git commit for ${specifier}`,
   );
 };
 const EXPECTED_EXPORTS = {
@@ -329,17 +358,19 @@ describe("installed owlapi consumer boundary", () => {
   test.each([
     ["npm:@example/ontology@1.2.3", true],
     ["npm:ontology@1.2.3-rc.4", true],
+    ["npm:@example/ontology@>=1.2.3", true],
     [`git+https://github.com/example/ontology.git#${"a".repeat(40)}`, true],
     ["npm:@example/ontology@latest", false],
+    ["npm:@example/ontology@*", false],
     ["npm:@example/ontology@^1.2.3", false],
     ["git+https://github.com/example/ontology.git#main", false],
     ["git+https://github.com/example/ontology.git#abc123", false],
     ["*", false],
   ])(
-    "accepts only exact registry or Git source selection: %s",
+    "accepts supported registry and Git source selectors: %s",
     (specifier, accepted) => {
       expect(
-        Boolean(exactPackageCoordinate(specifier)) ||
+        Boolean(registryPackageSelection(specifier)) ||
           immutableGitCoordinate(specifier),
       ).toBe(accepted);
     },
@@ -349,12 +380,28 @@ describe("installed owlapi consumer boundary", () => {
     [
       "npm:@example/ontology@1.2.3",
       {
+        name: "@example/ontology",
+        version: "1.2.3",
         resolved:
           "https://registry.npmjs.org/@example/ontology/-/ontology-1.2.3.tgz",
         integrity: "sha512-AAAA",
       },
       {
         spec: "https://registry.npmjs.org/@example/ontology/-/ontology-1.2.3.tgz",
+        integrity: "sha512-AAAA",
+      },
+    ],
+    [
+      "npm:@example/ontology@>=1.2.3",
+      {
+        name: "@example/ontology",
+        version: "1.3.0",
+        resolved:
+          "https://registry.npmjs.org/@example/ontology/-/ontology-1.3.0.tgz",
+        integrity: "sha512-AAAA",
+      },
+      {
+        spec: "https://registry.npmjs.org/@example/ontology/-/ontology-1.3.0.tgz",
         integrity: "sha512-AAAA",
       },
     ],
@@ -370,13 +417,13 @@ describe("installed owlapi consumer boundary", () => {
       },
     ],
   ])(
-    "verifies an exact %s coordinate against the source npm installs from",
+    "verifies the locked archive for %s",
     (specifier, lockedPackage, request) => {
       expect(trustedArchiveRequest(specifier, lockedPackage)).toEqual(request);
     },
   );
 
-  test("refuses to choose a trusted source for an unpinned specifier", () => {
+  test("rejects a moving Git ref as a trusted source", () => {
     expect(() =>
       trustedArchiveRequest(
         "git+https://github.com/example/ontology.git#main",
@@ -385,7 +432,22 @@ describe("installed owlapi consumer boundary", () => {
           integrity: "sha512-CCCC",
         },
       ),
-    ).toThrow("not an exact registry version or immutable Git commit");
+    ).toThrow("Expected a registry alias with a version or minimum");
+  });
+
+  test.each([
+    ["npm:@example/ontology@>=1.2.3", "1.2.2"],
+    ["npm:@example/ontology@>=1.2.3", "1.2.3-rc.4"],
+    ["npm:@example/ontology@1.2.3+first", "1.2.3+second"],
+  ])("rejects a lock for %s at version %s", (specifier, version) => {
+    expect(() =>
+      trustedArchiveRequest(specifier, {
+        name: "@example/ontology",
+        version,
+        resolved: `https://registry.npmjs.org/@example/ontology/-/ontology-${version}.tgz`,
+        integrity: "sha512-AAAA",
+      }),
+    ).toThrow("The locked registry archive does not match");
   });
 
   test("collects supported static, dynamic, and CommonJS module references", () => {
@@ -426,12 +488,12 @@ describe("installed owlapi consumer boundary", () => {
     );
   });
 
-  test("declares the immutable package coordinate and only inventory-proven WebVOWL dependencies", () => {
+  test("declares the package selector and only inventory-proven WebVOWL dependencies", () => {
     const manifest = readJson(PACKAGE_JSON_PATH);
 
     expect(manifest.dependencies?.owlapi).toBe(EXPECTED_PACKAGE_SPECIFIER);
     expect(
-      Boolean(exactPackageCoordinate(EXPECTED_PACKAGE_SPECIFIER)) ||
+      Boolean(registryPackageSelection(EXPECTED_PACKAGE_SPECIFIER)) ||
         immutableGitCoordinate(EXPECTED_PACKAGE_SPECIFIER),
     ).toBe(true);
     expect(manifest.overrides?.owlapi).toBe("$owlapi");
@@ -455,14 +517,11 @@ describe("installed owlapi consumer boundary", () => {
 
     expect([3, 4]).toContain(lockfile.lockfileVersion);
     expect(rootPackage?.dependencies?.owlapi).toBe(EXPECTED_PACKAGE_SPECIFIER);
-    expect(installedPackage?.integrity).toMatch(
-      /^sha512-[A-Za-z0-9+/]+={0,2}$/u,
-    );
-    const coordinate = exactPackageCoordinate(EXPECTED_PACKAGE_SPECIFIER);
-    if (coordinate) {
-      expect(installedPackage?.name).toBe(coordinate.name);
-      expect(installedPackage?.version).toBe(coordinate.version);
-      expect(installedPackage?.resolved).toMatch(/^https:\/\//u);
+    expect(installedPackage?.integrity).toMatch(archiveIntegrity);
+    if (registryPackageSelection(EXPECTED_PACKAGE_SPECIFIER)) {
+      expect(() =>
+        trustedArchiveRequest(EXPECTED_PACKAGE_SPECIFIER, installedPackage),
+      ).not.toThrow();
     } else {
       expect(installedPackage?.resolved).toBe(EXPECTED_PACKAGE_SPECIFIER);
     }

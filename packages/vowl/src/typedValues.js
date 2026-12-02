@@ -96,7 +96,7 @@ function scalar(value, descriptor, pointer, budget) {
     if (!/^[A-Za-z0-9-]+$/.test(value)) {
       fail("LANGUAGE_TAG_INVALID", pointer);
     }
-    // Duplicate variants and extension singletons are nonfatal parser diagnostics.
+    // The parser reports duplicate variants and singletons as nonfatal diagnostics.
     let reportedProblem = false;
     const parsed = parseLanguageTag(value, {
       normalize: false,
@@ -104,14 +104,15 @@ function scalar(value, descriptor, pointer, budget) {
         reportedProblem = true;
       },
     });
+    const normalized = asciiLower(value);
     if (
       !parsed ||
       reportedProblem ||
-      asciiLower(stringifyLanguageTag(parsed)) !== asciiLower(value)
+      asciiLower(stringifyLanguageTag(parsed)) !== normalized
     ) {
       fail("LANGUAGE_TAG_INVALID", pointer);
     }
-    return asciiLower(value);
+    return normalized;
   } else if (descriptor === "LanguageRange") {
     if (!/^(\*|[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*)$/.test(value)) {
       fail("LANGUAGE_RANGE_INVALID", pointer);

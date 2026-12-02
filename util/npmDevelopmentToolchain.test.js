@@ -35,6 +35,21 @@ test("the private VOWL workspace resolves the root selections for shared depende
   }
 });
 
+test.each([
+  "vite",
+  "stylelint",
+  "dependency-cruiser",
+  "@hadden-industries/markdown-quality",
+])("%s resolves the upstream picomatch package", (tool) => {
+  const manifest = new URL(
+    `../node_modules/${tool}/package.json`,
+    import.meta.url,
+  );
+  const requireTool = createRequire(manifest);
+  const installed = requireTool.resolve("picomatch/package.json");
+  expect(JSON.parse(readFileSync(installed, "utf8")).name).toBe("picomatch");
+});
+
 /** Use a disposable project so native npm enforcement cannot mutate the checkout. */
 function withNpmProject(manifest, action) {
   const directory = mkdtempSync(join(tmpdir(), "webvowl-npm-policy-"));

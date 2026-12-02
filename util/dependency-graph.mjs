@@ -461,7 +461,6 @@ export function captureGraph(
   if (unknown.length)
     throw new Error(`Unclassified authored root:${unknown[0]}`);
   const workspace = JSON.parse(readOwned(root, "packages/vowl/package.json"));
-  const repository = JSON.parse(readOwned(root, "package.json"));
   if (
     workspace.name !== "vowl" ||
     Object.keys(workspace.exports ?? {})
@@ -482,24 +481,10 @@ export function captureGraph(
     )
   )
     throw new Error("Unproved workspace exports");
-  const deepmerge = repository.devDependencies?.deepmerge;
-  const alias = {};
-  if (deepmerge !== undefined) {
-    const vendor = "tooling/vendor/deepmerge";
-    if (
-      deepmerge !== "file:" + vendor ||
-      JSON.parse(readOwned(root, vendor + "/package.json")).name !==
-        "@hadden-industries/webvowl-deepmerge"
-    )
-      throw new Error("Unproved vendored deepmerge dependency");
-    // An installed file: link points into the current checkout. Resolve the
-    // declared package from the exact snapshot being analyzed instead.
-    alias.deepmerge$ = join(root, vendor);
-  }
   const graph = runGraphWorker(
     root,
     "--capture-worker",
-    { root, roots, config: admittedGraphConfig(controls), vendors, alias },
+    { root, roots, config: admittedGraphConfig(controls), vendors },
     "Graph capture failed",
   );
   const records = new Set(graph.modules.map((module) => module.source));
@@ -525,13 +510,6 @@ export function captureGraph(
         !dependency.resolved.startsWith("packages/vowl/")
       )
         throw new Error("Current workspace contaminated snapshot");
-      if (
-        deepmerge !== undefined &&
-        dependency.module === "deepmerge" &&
-        !dependency.couldNotResolve &&
-        !dependency.resolved.startsWith("tooling/vendor/deepmerge/")
-      )
-        throw new Error("Current vendored package contaminated snapshot");
       if (
         !dependency.coreModule &&
         !dependency.couldNotResolve &&
@@ -763,7 +741,6 @@ async function captureWorker() {
     },
     {
       modules: [join(request.root, "packages"), ...request.vendors],
-      alias: request.alias,
       restrictions: [new RegExp(`^(?:${allowedRoots.join("|")})(?:[\\\\/]|$)`)],
       exportsFields: ["exports"],
       conditionNames: ["node", "import", "default"],
