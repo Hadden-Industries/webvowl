@@ -178,6 +178,12 @@ The [JSON policy](.json-quality.json) records write protection, narrow NFC exemp
 Keep general JSON checks separate from corpus storage and VOWL domain validation.
 For comparisons of controller state, view signatures, or archived byte views, see [Graph data comparisons](docs/rendering-performance-follow-up-results.md#compare-graph-data).
 
+### Select shared npm dependencies
+
+The root [package.json](package.json) owns the versions for dependencies shared by the application and the private VOWL workspace.
+The workspace declares those dependencies with `*` and resolves the selections recorded in the root npm lockfile.
+Declare VOWL-only dependencies in [its workspace manifest](packages/vowl/package.json).
+
 ### Select and verify the OwlAPI dependency
 
 Application and VOWL consumers use the `owlapi` import name.
@@ -204,7 +210,7 @@ After an approved change to [.python-version](.python-version), regenerate Ruff'
 ### Test corpus
 
 The corpus tests read `../universal-ontology/dist` beside this checkout.
-CI uses [Universal Ontology at commit `b3984ff`](https://github.com/Hadden-Industries/universal-ontology/tree/b3984ffbfe9b38cca7bd4570aeb3f5bc0fa6f20e) and copies its `src/external`, `src/iso`, `src/iso-iec`, and `src/universal` directories into that repository's `dist/` directory.
+The [CI workflow](.github/workflows/webvowl-ci.yml) pins the Universal Ontology revision and copies its `src/external`, `src/iso`, `src/iso-iec`, and `src/universal` directories into that repository's `dist/` directory.
 Prepare the same static corpus for local full-suite checks, preserving its licence and per-ontology notices.
 An absent corpus is a missing test prerequisite.
 

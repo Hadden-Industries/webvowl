@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parse } from "yaml";
 import { ubuntuRunner } from "./runnerPolicy.mjs";
+import { syncActionVersions } from "./syncActionVersions.mjs";
 import { projectUbuntuRunners } from "./syncUbuntuRunners.mjs";
 
 const workflow = parse(
@@ -13,6 +14,10 @@ const workflow = parse(
 const gate = workflow.jobs.required.steps.find((step) =>
   step.run?.endsWith(" gate"),
 );
+
+test("each workflow uses the action pins from the shared catalog", () => {
+  expect(() => syncActionVersions()).not.toThrow();
+});
 
 test("each workflow projects its Ubuntu selectors from the same release", () => {
   const alternate =
@@ -48,9 +53,6 @@ test("Python provisioning preserves the repository selector and isolated locked 
   const steps = workflow.jobs.tooling.steps;
   const provisioning = steps.find((step) =>
     step.uses?.startsWith("actions/setup-python@"),
-  );
-  expect(provisioning.uses).toBe(
-    "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
   );
   expect(provisioning.with).toEqual({
     "python-version-file": ".python-version",

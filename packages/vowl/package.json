@@ -23,11 +23,11 @@
     "test": "npm --prefix ../.. run test:vowl"
   },
   "dependencies": {
-    "@hyperjump/uri": "1.4.0",
-    "@streamparser/json": "0.0.26",
-    "ajv": "8.20.0",
-    "bcp-47": "2.1.2",
-    "canonicalize": "5.1.0",
+    "@hyperjump/uri": "*",
+    "@streamparser/json": "*",
+    "ajv": "*",
+    "bcp-47": "3.0.0",
+    "canonicalize": "*",
     "jsonld": "9.0.0",
     "n3": "2.13.12",
     "owlapi": "*",

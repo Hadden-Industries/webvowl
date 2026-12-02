@@ -1,6 +1,7 @@
 /** Exercise npm's own eligibility gate and the development setup consumer. */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -15,6 +16,24 @@ const workflow = parse(
   ),
 );
 const npmCliPath = process.env.npm_execpath;
+
+test("the private VOWL workspace resolves the root selections for shared dependencies", () => {
+  const rootRequire = createRequire(
+    new URL("../package.json", import.meta.url),
+  );
+  const workspaceManifest = new URL(
+    "../packages/vowl/package.json",
+    import.meta.url,
+  );
+  const workspaceRequire = createRequire(workspaceManifest);
+  const { dependencies } = JSON.parse(readFileSync(workspaceManifest, "utf8"));
+  for (const [name, specifier] of Object.entries(dependencies)) {
+    if (Object.hasOwn(repositoryManifest.dependencies, name)) {
+      expect(specifier).toBe("*");
+      expect(workspaceRequire.resolve(name)).toBe(rootRequire.resolve(name));
+    }
+  }
+});
 
 /** Use a disposable project so native npm enforcement cannot mutate the checkout. */
 function withNpmProject(manifest, action) {

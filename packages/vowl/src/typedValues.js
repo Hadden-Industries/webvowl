@@ -93,34 +93,21 @@ function scalar(value, descriptor, pointer, budget) {
       fail("NUMBER_INVALID", pointer);
     }
   } else if (descriptor === "LanguageTag") {
-    // The parser supplies the fixed RFC 5646 grammar. It intentionally does not enforce
-    // duplicate variants/singletons, which A2 also requires for well-formedness.
-    // Round-trip its parsed grammar to detect silently consumed empty private-use suffixes.
     if (!/^[A-Za-z0-9-]+$/.test(value)) {
       fail("LANGUAGE_TAG_INVALID", pointer);
     }
-    let warning = false;
+    // Duplicate variants and extension singletons are nonfatal parser diagnostics.
+    let reportedProblem = false;
     const parsed = parseLanguageTag(value, {
       normalize: false,
-      warning: () => {
-        warning = true;
+      onmessage: () => {
+        reportedProblem = true;
       },
     });
-    const variants = parsed.variants.map(asciiLower);
-    const singletons = parsed.extensions.map((extension) =>
-      asciiLower(extension.singleton),
-    );
     if (
-      warning ||
-      asciiLower(stringifyLanguageTag(parsed)) !== asciiLower(value) ||
-      !(
-        parsed.language ||
-        parsed.regular ||
-        parsed.irregular ||
-        parsed.privateuse.length
-      ) ||
-      new Set(variants).size !== variants.length ||
-      new Set(singletons).size !== singletons.length
+      !parsed ||
+      reportedProblem ||
+      asciiLower(stringifyLanguageTag(parsed)) !== asciiLower(value)
     ) {
       fail("LANGUAGE_TAG_INVALID", pointer);
     }

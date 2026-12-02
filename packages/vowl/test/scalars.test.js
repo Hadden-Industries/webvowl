@@ -38,13 +38,15 @@ test.each([
   "OwlAPI and VOWL language parsers preserve valid tag %s",
   async (language) => {
     const parsed = [owlapiLanguageTags, vowlLanguageTags].map((parser) => {
-      const warnings = [];
+      const problems = [];
       const value = parser.parse(language, {
         normalize: false,
-        warning: (reason) => warnings.push(reason),
+        onmessage: (problem) => problems.push(problem),
       });
-      expect(warnings).toEqual([]);
-      expect(parser.stringify(value)).toBe(language);
+      expect(problems).toEqual([]);
+      expect(parser.stringify(value).toLowerCase()).toBe(
+        language.toLowerCase(),
+      );
       return value;
     });
     expect(parsed[0]).toEqual(parsed[1]);
@@ -58,15 +60,10 @@ test.each([
 );
 
 test.each(["x", "en-x", "EN-x", "de-1901-x", "en-u-ca-gregory-x"])(
-  "empty private-use suffix %s remains invalid across the parser patch update",
+  "OwlAPI and VOWL language parsers reject empty private-use suffix %s",
   async (language) => {
     for (const parser of [owlapiLanguageTags, vowlLanguageTags]) {
-      const parsed = parser.parse(language, { normalize: false });
-      // Both consumers require lossless parsing. Version 2.1.1 silently drops
-      // the suffix; 2.1.2 reports the missing subtag. Neither may accept it.
-      expect(parser.stringify(parsed).toLowerCase()).not.toBe(
-        language.toLowerCase(),
-      );
+      expect(parser.parse(language, { normalize: false })).toBeUndefined();
     }
     const model = source();
     model.structural.constructs[0].value.language = language;

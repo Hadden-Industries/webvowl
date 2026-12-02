@@ -15,6 +15,10 @@ After a policy edit, run `node util/syncUbuntuRunners.mjs --write` to update the
 The workflow tests check for drift.
 Reuse checks the observed image family and requires the expected GitHub labels for jobs that ran.
 
+The [action version catalog](../.github/action-versions.json) owns each workflow action's release tag and commit SHA.
+Apply approved version updates to the catalog and run `node util/syncActionVersions.mjs --write` to regenerate the literal `uses` references.
+The workflow tests check that those references agree with the catalog.
+
 ## Determine which checks apply
 
 For pull requests and pushes to `main`, the [scope selector](../util/selectCiChecks.mjs) compares the event's base commit with the checked-out revision.
@@ -163,7 +167,7 @@ Verify public viewer responses separately before accepting the release.
 
 ## Read the CodeQL result
 
-[The CodeQL workflow](../.github/workflows/codeql.yml) pins both initialization and analysis to v4.39.3.
+[The CodeQL workflow](../.github/workflows/codeql.yml) uses the catalog's CodeQL action pin for both initialization and analysis.
 It uses the same scope classification, and scheduled and manual runs analyze GitHub Actions, JavaScript and TypeScript, and Python.
 
 The required `CodeQL gate` accepts a documentation-only skip.
