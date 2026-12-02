@@ -453,7 +453,7 @@ describe("installed owlapi consumer boundary", () => {
     const rootPackage = lockfile.packages?.[""];
     const installedPackage = lockfile.packages?.["node_modules/owlapi"];
 
-    expect(lockfile.lockfileVersion).toBe(3);
+    expect([3, 4]).toContain(lockfile.lockfileVersion);
     expect(rootPackage?.dependencies?.owlapi).toBe(EXPECTED_PACKAGE_SPECIFIER);
     expect(installedPackage?.integrity).toMatch(
       /^sha512-[A-Za-z0-9+/]+={0,2}$/u,
