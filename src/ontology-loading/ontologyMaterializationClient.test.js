@@ -26,6 +26,10 @@ const example = (id) =>
 const origin = fixtures.serviceOrigin;
 const source = example("A-resolution").requestedDocumentIri;
 const encoder = new TextEncoder();
+const digest = (domain, value) =>
+  createHash("sha256")
+    .update(`hadden-ontology-cache/${domain}/v1\n${canonicalize(value)}`)
+    .digest("hex");
 
 function harness({
   mutate,
@@ -113,13 +117,79 @@ test("static hit verifies the complete chain, exact bytes and origin parser cont
   }
 });
 
+test("an approved version-2 parser build completes normal lookup and changed evidence fails", async () => {
+  let policy;
+  const h = harness({
+    mutate(records, { currentBinding }) {
+      const resolution = records.get(currentBinding.resolutionIri);
+      policy = records.get(resolution.loaderPolicyIri);
+      const validation = records.get(resolution.validationIri);
+
+      policy.schemaVersion = 2;
+      policy.policy.owlapiArtifact = {
+        packageName: "@hadden-industries/owlapi",
+        packageVersion: "0.1.0",
+        installedClosureSha256: "a".repeat(64),
+        runtimeTarget: "node-24.0.0-linux-arm64",
+      };
+      policy.loaderProfileFingerprint = digest("loader-policy", policy.policy);
+      resolution.loaderProfileFingerprint = policy.loaderProfileFingerprint;
+      resolution.loaderPolicyIri = `${origin}/ontology/cache/policies/sha256/${policy.loaderProfileFingerprint}.json`;
+      resolution.owlapiArtifactIdentity = digest(
+        "parser-artifact",
+        policy.policy.owlapiArtifact,
+      );
+      Object.assign(validation.identityInputs, {
+        loaderProfileFingerprint: resolution.loaderProfileFingerprint,
+        owlapiArtifactIdentity: resolution.owlapiArtifactIdentity,
+      });
+      validation.validationIdentity = digest(
+        "document-validation",
+        validation.identityInputs,
+      );
+      resolution.validationIdentity = validation.validationIdentity;
+      resolution.validationIri = `${origin}/ontology/cache/validations/sha256/${validation.validationIdentity}.json`;
+      const { resolutionIdentity: legacyIdentity, ...input } = resolution;
+      resolution.resolutionIdentity = digest("resolution", input);
+      expect(resolution.resolutionIdentity).not.toBe(legacyIdentity);
+      Object.assign(currentBinding, {
+        validationIdentity: resolution.validationIdentity,
+        validationIri: resolution.validationIri,
+        resolutionIdentity: resolution.resolutionIdentity,
+        resolutionIri: `${origin}/ontology/cache/resolutions/sha256/${resolution.resolutionIdentity}.json`,
+      });
+      records.set(resolution.loaderPolicyIri, policy);
+      records.set(resolution.validationIri, validation);
+      records.set(currentBinding.resolutionIri, resolution);
+    },
+  });
+  await expect(h.client.lookup(source)).resolves.toMatchObject({
+    bytes: encoder.encode(fixtures.ontologySource.utf8Text),
+    documentIri: fixtures.ontologySource.parserDocumentIri,
+  });
+
+  const unapproved = createOntologyMaterializationClient({
+    ...h.options,
+    approvedPolicyFingerprints: [
+      example("loader-policy").loaderProfileFingerprint,
+    ],
+  });
+  await expect(unapproved.lookup(source)).rejects.toHaveProperty(
+    "code",
+    "CACHE_POLICY_UNSUPPORTED",
+  );
+
+  policy.policy.owlapiArtifact.installedClosureSha256 = "b".repeat(64);
+  const changedEvidence = createOntologyMaterializationClient(h.options);
+  await expect(changedEvidence.lookup(source)).rejects.toHaveProperty(
+    "code",
+    "CACHE_PROTOCOL_INVALID",
+  );
+});
+
 test("a self-consistent request variant must also match the pinned loader policy", async () => {
   const resolution = example("A-resolution");
   const { resolutionIdentity: originalIdentity, ...projection } = resolution;
-  const digest = (domain, value) =>
-    createHash("sha256")
-      .update(`hadden-ontology-cache/${domain}/v1\n${canonicalize(value)}`)
-      .digest("hex");
   projection.requestVariant.accept = "application/rdf+xml";
   projection.requestVariantFingerprint = digest(
     "request-variant",

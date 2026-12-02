@@ -2,16 +2,16 @@
   "schemaVersion": 1,
   "kind": "contract-manifest",
   "contractId": "hadden-ontology-materialization-cache",
-  "version": "1.0.0-draft.7",
-  "bundleSha256": "0ae9ca9bdd2c3f115bbb50d28f8bf77522fc7282f61531b1d2dea53e4a2f1671",
+  "version": "1.0.0-draft.8",
+  "bundleSha256": "f36cbb0d2408aee779add78bd2d01aedc70a18b9bfc90d1933e95d0cbfb74f3c",
   "status": "DRAFT_UNPUBLISHED",
-  "createdOn": "2026-10-31",
+  "createdOn": "2026-12-02",
   "identityRule": "SHA256(UTF8(\"hadden-ontology-cache/contract-bundle/v1\\n\") || JCS({contractId,version,files})); the backslash-n denotes one LF byte.",
   "files": [
     {
       "path": "README.md",
-      "sha256": "e7f41ee809e1be4c42a51ab7b41fe70ed84f3a77d6aac137928acf9d3350f821",
-      "byteLength": 10501
+      "sha256": "915ed6386d4fea7eddcfaf4074dfdb57499e83aa2da22ac27d16f4c262a840b7",
+      "byteLength": 9927
     },
     {
       "path": "conformance.v1.md",
@@ -104,9 +104,14 @@
       "byteLength": 11848
     },
     {
+      "path": "ontology-loader-policy.schema.json",
+      "sha256": "518c14fd67aade7c2d1049597d092df42018d6c2fe3d1a06d4dc23443d3460b9",
+      "byteLength": 11255
+    },
+    {
       "path": "ontology-loader-policy.v1.schema.json",
-      "sha256": "ee30b561b27c06fdd685f10355a7ad08ad7ed4c4378ebe704ca95c230259f635",
-      "byteLength": 9602
+      "sha256": "9f2cc645a331b024c835b21a2a16a27966fcad7eb18d3793284c6823b5f3b4e5",
+      "byteLength": 458
     },
     {
       "path": "ontology-materialization-error.v1.schema.json",
@@ -160,13 +165,13 @@
     },
     {
       "path": "openapi.v1.json",
-      "sha256": "c3c2a6ce58386170c57c58cfdbbfa87594d753fa1f3f687cf29b1a7671d54261",
-      "byteLength": 57742
+      "sha256": "3e6b3051292c2d350f50e1cc11c708e59342515fbdd7a594ed084d8d52e38b9e",
+      "byteLength": 57739
     },
     {
       "path": "protocol.v1.md",
-      "sha256": "184da40b2862c2106af5b1254762026b6002145dfcddf2bc5e0f0a522a82e9db",
-      "byteLength": 46902
+      "sha256": "4b66f68cfc1726043512a3dd2fa026b78adedf16424455645f59d0f1a89e5032",
+      "byteLength": 47748
     },
     {
       "path": "requirements-verification.txt",
@@ -185,13 +190,13 @@
     },
     {
       "path": "verification.md",
-      "sha256": "8fba424135f17753f48b1e18dce0819d140823ba8b058ef3e7f8cfebd566918e",
-      "byteLength": 6098
+      "sha256": "c2906feef8459fa1ea57406cfe3cab92a25b2f50263013defc0cea59b582b06b",
+      "byteLength": 6044
     },
     {
       "path": "verify_contract.py",
-      "sha256": "405d98d528513cf192d9bdf302a26f3eed460df8afa5905915fb3f086d43094c",
-      "byteLength": 13438
+      "sha256": "ce675951d21ddecea5550820b9029cf4c2c3992ce64716c90b26f9ef6c3a7e6a",
+      "byteLength": 14647
     }
   ]
 }

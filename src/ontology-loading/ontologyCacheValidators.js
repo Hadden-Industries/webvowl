@@ -12019,13 +12019,12 @@ validate40.evaluated = {
 export const policy = validate43;
 const schema140 = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
-  $id: "https://haddenindustries.com/ontology/contracts/v1/ontology-loader-policy.v1.schema.json",
+  $id: "https://haddenindustries.com/ontology/contracts/v1/ontology-loader-policy.schema.json",
   title: "Finite document validation policy evidence",
-  description:
-    "Draft contract 1.0.0-draft.3; review artifact, not a deployed service promise.",
+  description: "Loader-policy evidence for the service protocol v1.",
   type: "object",
   properties: {
-    schemaVersion: { const: 1 },
+    schemaVersion: { enum: [1, 2] },
     kind: { const: "loader-policy" },
     loaderProfileFingerprint: {
       $ref: "ontology-contract-common.v1.schema.json#/$defs/digest",
@@ -12059,9 +12058,7 @@ const schema140 = {
         requestVariant: {
           $ref: "ontology-contract-common.v1.schema.json#/$defs/variant",
         },
-        owlapiArtifact: {
-          $ref: "ontology-contract-common.v1.schema.json#/$defs/packageEvidence",
-        },
+        owlapiArtifact: { type: "object" },
         limits: {
           type: "object",
           properties: {
@@ -12230,7 +12227,89 @@ const schema140 = {
   },
   required: ["schemaVersion", "kind", "loaderProfileFingerprint", "policy"],
   additionalProperties: false,
+  allOf: [
+    {
+      if: {
+        properties: { schemaVersion: { const: 1 } },
+        required: ["schemaVersion"],
+      },
+      then: {
+        properties: {
+          policy: {
+            type: "object",
+            properties: {
+              owlapiArtifact: {
+                $ref: "ontology-contract-common.v1.schema.json#/$defs/packageEvidence",
+              },
+            },
+          },
+        },
+      },
+      else: {
+        properties: {
+          policy: {
+            type: "object",
+            properties: {
+              owlapiArtifact: {
+                type: "object",
+                properties: {
+                  packageName: { type: "string", minLength: 1, maxLength: 200 },
+                  packageVersion: {
+                    type: "string",
+                    minLength: 1,
+                    maxLength: 128,
+                  },
+                  installedClosureSha256: {
+                    $ref: "ontology-contract-common.v1.schema.json#/$defs/digest",
+                  },
+                  runtimeTarget: {
+                    type: "string",
+                    minLength: 1,
+                    maxLength: 128,
+                  },
+                },
+                required: [
+                  "packageName",
+                  "packageVersion",
+                  "installedClosureSha256",
+                  "runtimeTarget",
+                ],
+                additionalProperties: false,
+              },
+            },
+          },
+        },
+      },
+    },
+  ],
 };
+const schema141 = {
+  type: "object",
+  properties: {
+    dependencyName: { const: "owlapi" },
+    packageName: { type: "string", minLength: 1, maxLength: 200 },
+    packageVersion: { type: "string", minLength: 1, maxLength: 128 },
+    selector: { type: "string", minLength: 1, maxLength: 1024 },
+    sourceCommit: { type: "string", pattern: "^[0-9a-f]{40}$" },
+    archiveSha256: { $ref: "#/$defs/digest" },
+    installedPayloadSha256: { $ref: "#/$defs/digest" },
+    dependencyClosureSha256: { $ref: "#/$defs/digest" },
+    runtimeTarget: { type: "string", minLength: 1, maxLength: 128 },
+  },
+  required: [
+    "dependencyName",
+    "packageName",
+    "packageVersion",
+    "selector",
+    "sourceCommit",
+    "archiveSha256",
+    "installedPayloadSha256",
+    "dependencyClosureSha256",
+    "runtimeTarget",
+  ],
+  additionalProperties: false,
+};
+const pattern96 = new RegExp("^[0-9a-f]{40}$", "u");
 
 function validate44(
   data,
@@ -12255,10 +12334,17 @@ function validate44(
     if (data && typeof data == "object" && !Array.isArray(data)) {
       let missing0;
       if (
-        (data.accept === undefined && (missing0 = "accept")) ||
-        (data.acceptEncoding === undefined && (missing0 = "acceptEncoding")) ||
-        (data.selectionPolicyVersion === undefined &&
-          (missing0 = "selectionPolicyVersion"))
+        (data.dependencyName === undefined && (missing0 = "dependencyName")) ||
+        (data.packageName === undefined && (missing0 = "packageName")) ||
+        (data.packageVersion === undefined && (missing0 = "packageVersion")) ||
+        (data.selector === undefined && (missing0 = "selector")) ||
+        (data.sourceCommit === undefined && (missing0 = "sourceCommit")) ||
+        (data.archiveSha256 === undefined && (missing0 = "archiveSha256")) ||
+        (data.installedPayloadSha256 === undefined &&
+          (missing0 = "installedPayloadSha256")) ||
+        (data.dependencyClosureSha256 === undefined &&
+          (missing0 = "dependencyClosureSha256")) ||
+        (data.runtimeTarget === undefined && (missing0 = "runtimeTarget"))
       ) {
         validate44.errors = [
           {
@@ -12273,11 +12359,7 @@ function validate44(
       } else {
         const _errs1 = errors;
         for (const key0 in data) {
-          if (!(
-            key0 === "accept" ||
-            key0 === "acceptEncoding" ||
-            key0 === "selectionPolicyVersion"
-          )) {
+          if (!func1.call(schema141.properties, key0)) {
             validate44.errors = [
               {
                 instancePath,
@@ -12292,146 +12374,386 @@ function validate44(
           }
         }
         if (_errs1 === errors) {
-          if (data.accept !== undefined) {
-            let data0 = data.accept;
+          if (data.dependencyName !== undefined) {
             const _errs2 = errors;
-            const _errs3 = errors;
-            if (errors === _errs3) {
-              if (typeof data0 === "string") {
-                if (func2(data0) > 4096) {
-                  validate44.errors = [
-                    {
-                      instancePath: instancePath + "/accept",
-                      schemaPath: "#/$defs/headerValue/maxLength",
-                      keyword: "maxLength",
-                      params: { limit: 4096 },
-                      message: "must NOT have more than 4096 characters",
-                    },
-                  ];
-                  return false;
-                } else {
-                  if (func2(data0) < 1) {
-                    validate44.errors = [
-                      {
-                        instancePath: instancePath + "/accept",
-                        schemaPath: "#/$defs/headerValue/minLength",
-                        keyword: "minLength",
-                        params: { limit: 1 },
-                        message: "must NOT have fewer than 1 characters",
-                      },
-                    ];
-                    return false;
-                  } else {
-                    if (!pattern7.test(data0)) {
-                      validate44.errors = [
-                        {
-                          instancePath: instancePath + "/accept",
-                          schemaPath: "#/$defs/headerValue/pattern",
-                          keyword: "pattern",
-                          params: { pattern: "^[^\\r\\n\\u0000]*$" },
-                          message:
-                            'must match pattern "' +
-                            "^[^\\r\\n\\u0000]*$" +
-                            '"',
-                        },
-                      ];
-                      return false;
-                    }
-                  }
-                }
-              } else {
-                validate44.errors = [
-                  {
-                    instancePath: instancePath + "/accept",
-                    schemaPath: "#/$defs/headerValue/type",
-                    keyword: "type",
-                    params: { type: "string" },
-                    message: "must be string",
-                  },
-                ];
-                return false;
-              }
+            if ("owlapi" !== data.dependencyName) {
+              validate44.errors = [
+                {
+                  instancePath: instancePath + "/dependencyName",
+                  schemaPath: "#/properties/dependencyName/const",
+                  keyword: "const",
+                  params: { allowedValue: "owlapi" },
+                  message: "must be equal to constant",
+                },
+              ];
+              return false;
             }
             var valid0 = _errs2 === errors;
           } else {
             var valid0 = true;
           }
           if (valid0) {
-            if (data.acceptEncoding !== undefined) {
-              const _errs5 = errors;
-              if ("identity" !== data.acceptEncoding) {
-                validate44.errors = [
-                  {
-                    instancePath: instancePath + "/acceptEncoding",
-                    schemaPath: "#/properties/acceptEncoding/const",
-                    keyword: "const",
-                    params: { allowedValue: "identity" },
-                    message: "must be equal to constant",
-                  },
-                ];
-                return false;
-              }
-              var valid0 = _errs5 === errors;
-            } else {
-              var valid0 = true;
-            }
-            if (valid0) {
-              if (data.selectionPolicyVersion !== undefined) {
-                let data2 = data.selectionPolicyVersion;
-                const _errs6 = errors;
-                if (!(
-                  typeof data2 == "number" &&
-                  !(data2 % 1) &&
-                  !isNaN(data2) &&
-                  isFinite(data2)
-                )) {
+            if (data.packageName !== undefined) {
+              let data1 = data.packageName;
+              const _errs3 = errors;
+              if (errors === _errs3) {
+                if (typeof data1 === "string") {
+                  if (func2(data1) > 200) {
+                    validate44.errors = [
+                      {
+                        instancePath: instancePath + "/packageName",
+                        schemaPath: "#/properties/packageName/maxLength",
+                        keyword: "maxLength",
+                        params: { limit: 200 },
+                        message: "must NOT have more than 200 characters",
+                      },
+                    ];
+                    return false;
+                  } else {
+                    if (func2(data1) < 1) {
+                      validate44.errors = [
+                        {
+                          instancePath: instancePath + "/packageName",
+                          schemaPath: "#/properties/packageName/minLength",
+                          keyword: "minLength",
+                          params: { limit: 1 },
+                          message: "must NOT have fewer than 1 characters",
+                        },
+                      ];
+                      return false;
+                    }
+                  }
+                } else {
                   validate44.errors = [
                     {
-                      instancePath: instancePath + "/selectionPolicyVersion",
-                      schemaPath: "#/properties/selectionPolicyVersion/type",
+                      instancePath: instancePath + "/packageName",
+                      schemaPath: "#/properties/packageName/type",
                       keyword: "type",
-                      params: { type: "integer" },
-                      message: "must be integer",
+                      params: { type: "string" },
+                      message: "must be string",
                     },
                   ];
                   return false;
                 }
-                if (errors === _errs6) {
-                  if (typeof data2 == "number" && isFinite(data2)) {
-                    if (data2 > 9007199254740991 || isNaN(data2)) {
+              }
+              var valid0 = _errs3 === errors;
+            } else {
+              var valid0 = true;
+            }
+            if (valid0) {
+              if (data.packageVersion !== undefined) {
+                let data2 = data.packageVersion;
+                const _errs5 = errors;
+                if (errors === _errs5) {
+                  if (typeof data2 === "string") {
+                    if (func2(data2) > 128) {
                       validate44.errors = [
                         {
-                          instancePath:
-                            instancePath + "/selectionPolicyVersion",
-                          schemaPath:
-                            "#/properties/selectionPolicyVersion/maximum",
-                          keyword: "maximum",
-                          params: { comparison: "<=", limit: 9007199254740991 },
-                          message: "must be <= 9007199254740991",
+                          instancePath: instancePath + "/packageVersion",
+                          schemaPath: "#/properties/packageVersion/maxLength",
+                          keyword: "maxLength",
+                          params: { limit: 128 },
+                          message: "must NOT have more than 128 characters",
                         },
                       ];
                       return false;
                     } else {
-                      if (data2 < 1 || isNaN(data2)) {
+                      if (func2(data2) < 1) {
                         validate44.errors = [
                           {
-                            instancePath:
-                              instancePath + "/selectionPolicyVersion",
-                            schemaPath:
-                              "#/properties/selectionPolicyVersion/minimum",
-                            keyword: "minimum",
-                            params: { comparison: ">=", limit: 1 },
-                            message: "must be >= 1",
+                            instancePath: instancePath + "/packageVersion",
+                            schemaPath: "#/properties/packageVersion/minLength",
+                            keyword: "minLength",
+                            params: { limit: 1 },
+                            message: "must NOT have fewer than 1 characters",
                           },
                         ];
                         return false;
                       }
                     }
+                  } else {
+                    validate44.errors = [
+                      {
+                        instancePath: instancePath + "/packageVersion",
+                        schemaPath: "#/properties/packageVersion/type",
+                        keyword: "type",
+                        params: { type: "string" },
+                        message: "must be string",
+                      },
+                    ];
+                    return false;
                   }
                 }
-                var valid0 = _errs6 === errors;
+                var valid0 = _errs5 === errors;
               } else {
                 var valid0 = true;
+              }
+              if (valid0) {
+                if (data.selector !== undefined) {
+                  let data3 = data.selector;
+                  const _errs7 = errors;
+                  if (errors === _errs7) {
+                    if (typeof data3 === "string") {
+                      if (func2(data3) > 1024) {
+                        validate44.errors = [
+                          {
+                            instancePath: instancePath + "/selector",
+                            schemaPath: "#/properties/selector/maxLength",
+                            keyword: "maxLength",
+                            params: { limit: 1024 },
+                            message: "must NOT have more than 1024 characters",
+                          },
+                        ];
+                        return false;
+                      } else {
+                        if (func2(data3) < 1) {
+                          validate44.errors = [
+                            {
+                              instancePath: instancePath + "/selector",
+                              schemaPath: "#/properties/selector/minLength",
+                              keyword: "minLength",
+                              params: { limit: 1 },
+                              message: "must NOT have fewer than 1 characters",
+                            },
+                          ];
+                          return false;
+                        }
+                      }
+                    } else {
+                      validate44.errors = [
+                        {
+                          instancePath: instancePath + "/selector",
+                          schemaPath: "#/properties/selector/type",
+                          keyword: "type",
+                          params: { type: "string" },
+                          message: "must be string",
+                        },
+                      ];
+                      return false;
+                    }
+                  }
+                  var valid0 = _errs7 === errors;
+                } else {
+                  var valid0 = true;
+                }
+                if (valid0) {
+                  if (data.sourceCommit !== undefined) {
+                    let data4 = data.sourceCommit;
+                    const _errs9 = errors;
+                    if (errors === _errs9) {
+                      if (typeof data4 === "string") {
+                        if (!pattern96.test(data4)) {
+                          validate44.errors = [
+                            {
+                              instancePath: instancePath + "/sourceCommit",
+                              schemaPath: "#/properties/sourceCommit/pattern",
+                              keyword: "pattern",
+                              params: { pattern: "^[0-9a-f]{40}$" },
+                              message:
+                                'must match pattern "' + "^[0-9a-f]{40}$" + '"',
+                            },
+                          ];
+                          return false;
+                        }
+                      } else {
+                        validate44.errors = [
+                          {
+                            instancePath: instancePath + "/sourceCommit",
+                            schemaPath: "#/properties/sourceCommit/type",
+                            keyword: "type",
+                            params: { type: "string" },
+                            message: "must be string",
+                          },
+                        ];
+                        return false;
+                      }
+                    }
+                    var valid0 = _errs9 === errors;
+                  } else {
+                    var valid0 = true;
+                  }
+                  if (valid0) {
+                    if (data.archiveSha256 !== undefined) {
+                      let data5 = data.archiveSha256;
+                      const _errs11 = errors;
+                      const _errs12 = errors;
+                      if (errors === _errs12) {
+                        if (typeof data5 === "string") {
+                          if (!pattern37.test(data5)) {
+                            validate44.errors = [
+                              {
+                                instancePath: instancePath + "/archiveSha256",
+                                schemaPath: "#/$defs/digest/pattern",
+                                keyword: "pattern",
+                                params: { pattern: "^[0-9a-f]{64}$" },
+                                message:
+                                  'must match pattern "' +
+                                  "^[0-9a-f]{64}$" +
+                                  '"',
+                              },
+                            ];
+                            return false;
+                          }
+                        } else {
+                          validate44.errors = [
+                            {
+                              instancePath: instancePath + "/archiveSha256",
+                              schemaPath: "#/$defs/digest/type",
+                              keyword: "type",
+                              params: { type: "string" },
+                              message: "must be string",
+                            },
+                          ];
+                          return false;
+                        }
+                      }
+                      var valid0 = _errs11 === errors;
+                    } else {
+                      var valid0 = true;
+                    }
+                    if (valid0) {
+                      if (data.installedPayloadSha256 !== undefined) {
+                        let data6 = data.installedPayloadSha256;
+                        const _errs14 = errors;
+                        const _errs15 = errors;
+                        if (errors === _errs15) {
+                          if (typeof data6 === "string") {
+                            if (!pattern37.test(data6)) {
+                              validate44.errors = [
+                                {
+                                  instancePath:
+                                    instancePath + "/installedPayloadSha256",
+                                  schemaPath: "#/$defs/digest/pattern",
+                                  keyword: "pattern",
+                                  params: { pattern: "^[0-9a-f]{64}$" },
+                                  message:
+                                    'must match pattern "' +
+                                    "^[0-9a-f]{64}$" +
+                                    '"',
+                                },
+                              ];
+                              return false;
+                            }
+                          } else {
+                            validate44.errors = [
+                              {
+                                instancePath:
+                                  instancePath + "/installedPayloadSha256",
+                                schemaPath: "#/$defs/digest/type",
+                                keyword: "type",
+                                params: { type: "string" },
+                                message: "must be string",
+                              },
+                            ];
+                            return false;
+                          }
+                        }
+                        var valid0 = _errs14 === errors;
+                      } else {
+                        var valid0 = true;
+                      }
+                      if (valid0) {
+                        if (data.dependencyClosureSha256 !== undefined) {
+                          let data7 = data.dependencyClosureSha256;
+                          const _errs17 = errors;
+                          const _errs18 = errors;
+                          if (errors === _errs18) {
+                            if (typeof data7 === "string") {
+                              if (!pattern37.test(data7)) {
+                                validate44.errors = [
+                                  {
+                                    instancePath:
+                                      instancePath + "/dependencyClosureSha256",
+                                    schemaPath: "#/$defs/digest/pattern",
+                                    keyword: "pattern",
+                                    params: { pattern: "^[0-9a-f]{64}$" },
+                                    message:
+                                      'must match pattern "' +
+                                      "^[0-9a-f]{64}$" +
+                                      '"',
+                                  },
+                                ];
+                                return false;
+                              }
+                            } else {
+                              validate44.errors = [
+                                {
+                                  instancePath:
+                                    instancePath + "/dependencyClosureSha256",
+                                  schemaPath: "#/$defs/digest/type",
+                                  keyword: "type",
+                                  params: { type: "string" },
+                                  message: "must be string",
+                                },
+                              ];
+                              return false;
+                            }
+                          }
+                          var valid0 = _errs17 === errors;
+                        } else {
+                          var valid0 = true;
+                        }
+                        if (valid0) {
+                          if (data.runtimeTarget !== undefined) {
+                            let data8 = data.runtimeTarget;
+                            const _errs20 = errors;
+                            if (errors === _errs20) {
+                              if (typeof data8 === "string") {
+                                if (func2(data8) > 128) {
+                                  validate44.errors = [
+                                    {
+                                      instancePath:
+                                        instancePath + "/runtimeTarget",
+                                      schemaPath:
+                                        "#/properties/runtimeTarget/maxLength",
+                                      keyword: "maxLength",
+                                      params: { limit: 128 },
+                                      message:
+                                        "must NOT have more than 128 characters",
+                                    },
+                                  ];
+                                  return false;
+                                } else {
+                                  if (func2(data8) < 1) {
+                                    validate44.errors = [
+                                      {
+                                        instancePath:
+                                          instancePath + "/runtimeTarget",
+                                        schemaPath:
+                                          "#/properties/runtimeTarget/minLength",
+                                        keyword: "minLength",
+                                        params: { limit: 1 },
+                                        message:
+                                          "must NOT have fewer than 1 characters",
+                                      },
+                                    ];
+                                    return false;
+                                  }
+                                }
+                              } else {
+                                validate44.errors = [
+                                  {
+                                    instancePath:
+                                      instancePath + "/runtimeTarget",
+                                    schemaPath:
+                                      "#/properties/runtimeTarget/type",
+                                    keyword: "type",
+                                    params: { type: "string" },
+                                    message: "must be string",
+                                  },
+                                ];
+                                return false;
+                              }
+                            }
+                            var valid0 = _errs20 === errors;
+                          } else {
+                            var valid0 = true;
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
               }
             }
           }
@@ -12459,34 +12781,6 @@ validate44.evaluated = {
   dynamicItems: false,
 };
 
-const schema147 = {
-  type: "object",
-  properties: {
-    dependencyName: { const: "owlapi" },
-    packageName: { type: "string", minLength: 1, maxLength: 200 },
-    packageVersion: { type: "string", minLength: 1, maxLength: 128 },
-    selector: { type: "string", minLength: 1, maxLength: 1024 },
-    sourceCommit: { type: "string", pattern: "^[0-9a-f]{40}$" },
-    archiveSha256: { $ref: "#/$defs/digest" },
-    installedPayloadSha256: { $ref: "#/$defs/digest" },
-    dependencyClosureSha256: { $ref: "#/$defs/digest" },
-    runtimeTarget: { type: "string", minLength: 1, maxLength: 128 },
-  },
-  required: [
-    "dependencyName",
-    "packageName",
-    "packageVersion",
-    "selector",
-    "sourceCommit",
-    "archiveSha256",
-    "installedPayloadSha256",
-    "dependencyClosureSha256",
-    "runtimeTarget",
-  ],
-  additionalProperties: false,
-};
-const pattern100 = new RegExp("^[0-9a-f]{40}$", "u");
-
 function validate46(
   data,
   {
@@ -12510,17 +12804,10 @@ function validate46(
     if (data && typeof data == "object" && !Array.isArray(data)) {
       let missing0;
       if (
-        (data.dependencyName === undefined && (missing0 = "dependencyName")) ||
-        (data.packageName === undefined && (missing0 = "packageName")) ||
-        (data.packageVersion === undefined && (missing0 = "packageVersion")) ||
-        (data.selector === undefined && (missing0 = "selector")) ||
-        (data.sourceCommit === undefined && (missing0 = "sourceCommit")) ||
-        (data.archiveSha256 === undefined && (missing0 = "archiveSha256")) ||
-        (data.installedPayloadSha256 === undefined &&
-          (missing0 = "installedPayloadSha256")) ||
-        (data.dependencyClosureSha256 === undefined &&
-          (missing0 = "dependencyClosureSha256")) ||
-        (data.runtimeTarget === undefined && (missing0 = "runtimeTarget"))
+        (data.accept === undefined && (missing0 = "accept")) ||
+        (data.acceptEncoding === undefined && (missing0 = "acceptEncoding")) ||
+        (data.selectionPolicyVersion === undefined &&
+          (missing0 = "selectionPolicyVersion"))
       ) {
         validate46.errors = [
           {
@@ -12535,7 +12822,11 @@ function validate46(
       } else {
         const _errs1 = errors;
         for (const key0 in data) {
-          if (!func1.call(schema147.properties, key0)) {
+          if (!(
+            key0 === "accept" ||
+            key0 === "acceptEncoding" ||
+            key0 === "selectionPolicyVersion"
+          )) {
             validate46.errors = [
               {
                 instancePath,
@@ -12550,386 +12841,146 @@ function validate46(
           }
         }
         if (_errs1 === errors) {
-          if (data.dependencyName !== undefined) {
+          if (data.accept !== undefined) {
+            let data0 = data.accept;
             const _errs2 = errors;
-            if ("owlapi" !== data.dependencyName) {
-              validate46.errors = [
-                {
-                  instancePath: instancePath + "/dependencyName",
-                  schemaPath: "#/properties/dependencyName/const",
-                  keyword: "const",
-                  params: { allowedValue: "owlapi" },
-                  message: "must be equal to constant",
-                },
-              ];
-              return false;
+            const _errs3 = errors;
+            if (errors === _errs3) {
+              if (typeof data0 === "string") {
+                if (func2(data0) > 4096) {
+                  validate46.errors = [
+                    {
+                      instancePath: instancePath + "/accept",
+                      schemaPath: "#/$defs/headerValue/maxLength",
+                      keyword: "maxLength",
+                      params: { limit: 4096 },
+                      message: "must NOT have more than 4096 characters",
+                    },
+                  ];
+                  return false;
+                } else {
+                  if (func2(data0) < 1) {
+                    validate46.errors = [
+                      {
+                        instancePath: instancePath + "/accept",
+                        schemaPath: "#/$defs/headerValue/minLength",
+                        keyword: "minLength",
+                        params: { limit: 1 },
+                        message: "must NOT have fewer than 1 characters",
+                      },
+                    ];
+                    return false;
+                  } else {
+                    if (!pattern7.test(data0)) {
+                      validate46.errors = [
+                        {
+                          instancePath: instancePath + "/accept",
+                          schemaPath: "#/$defs/headerValue/pattern",
+                          keyword: "pattern",
+                          params: { pattern: "^[^\\r\\n\\u0000]*$" },
+                          message:
+                            'must match pattern "' +
+                            "^[^\\r\\n\\u0000]*$" +
+                            '"',
+                        },
+                      ];
+                      return false;
+                    }
+                  }
+                }
+              } else {
+                validate46.errors = [
+                  {
+                    instancePath: instancePath + "/accept",
+                    schemaPath: "#/$defs/headerValue/type",
+                    keyword: "type",
+                    params: { type: "string" },
+                    message: "must be string",
+                  },
+                ];
+                return false;
+              }
             }
             var valid0 = _errs2 === errors;
           } else {
             var valid0 = true;
           }
           if (valid0) {
-            if (data.packageName !== undefined) {
-              let data1 = data.packageName;
-              const _errs3 = errors;
-              if (errors === _errs3) {
-                if (typeof data1 === "string") {
-                  if (func2(data1) > 200) {
-                    validate46.errors = [
-                      {
-                        instancePath: instancePath + "/packageName",
-                        schemaPath: "#/properties/packageName/maxLength",
-                        keyword: "maxLength",
-                        params: { limit: 200 },
-                        message: "must NOT have more than 200 characters",
-                      },
-                    ];
-                    return false;
-                  } else {
-                    if (func2(data1) < 1) {
-                      validate46.errors = [
-                        {
-                          instancePath: instancePath + "/packageName",
-                          schemaPath: "#/properties/packageName/minLength",
-                          keyword: "minLength",
-                          params: { limit: 1 },
-                          message: "must NOT have fewer than 1 characters",
-                        },
-                      ];
-                      return false;
-                    }
-                  }
-                } else {
-                  validate46.errors = [
-                    {
-                      instancePath: instancePath + "/packageName",
-                      schemaPath: "#/properties/packageName/type",
-                      keyword: "type",
-                      params: { type: "string" },
-                      message: "must be string",
-                    },
-                  ];
-                  return false;
-                }
+            if (data.acceptEncoding !== undefined) {
+              const _errs5 = errors;
+              if ("identity" !== data.acceptEncoding) {
+                validate46.errors = [
+                  {
+                    instancePath: instancePath + "/acceptEncoding",
+                    schemaPath: "#/properties/acceptEncoding/const",
+                    keyword: "const",
+                    params: { allowedValue: "identity" },
+                    message: "must be equal to constant",
+                  },
+                ];
+                return false;
               }
-              var valid0 = _errs3 === errors;
+              var valid0 = _errs5 === errors;
             } else {
               var valid0 = true;
             }
             if (valid0) {
-              if (data.packageVersion !== undefined) {
-                let data2 = data.packageVersion;
-                const _errs5 = errors;
-                if (errors === _errs5) {
-                  if (typeof data2 === "string") {
-                    if (func2(data2) > 128) {
+              if (data.selectionPolicyVersion !== undefined) {
+                let data2 = data.selectionPolicyVersion;
+                const _errs6 = errors;
+                if (!(
+                  typeof data2 == "number" &&
+                  !(data2 % 1) &&
+                  !isNaN(data2) &&
+                  isFinite(data2)
+                )) {
+                  validate46.errors = [
+                    {
+                      instancePath: instancePath + "/selectionPolicyVersion",
+                      schemaPath: "#/properties/selectionPolicyVersion/type",
+                      keyword: "type",
+                      params: { type: "integer" },
+                      message: "must be integer",
+                    },
+                  ];
+                  return false;
+                }
+                if (errors === _errs6) {
+                  if (typeof data2 == "number" && isFinite(data2)) {
+                    if (data2 > 9007199254740991 || isNaN(data2)) {
                       validate46.errors = [
                         {
-                          instancePath: instancePath + "/packageVersion",
-                          schemaPath: "#/properties/packageVersion/maxLength",
-                          keyword: "maxLength",
-                          params: { limit: 128 },
-                          message: "must NOT have more than 128 characters",
+                          instancePath:
+                            instancePath + "/selectionPolicyVersion",
+                          schemaPath:
+                            "#/properties/selectionPolicyVersion/maximum",
+                          keyword: "maximum",
+                          params: { comparison: "<=", limit: 9007199254740991 },
+                          message: "must be <= 9007199254740991",
                         },
                       ];
                       return false;
                     } else {
-                      if (func2(data2) < 1) {
+                      if (data2 < 1 || isNaN(data2)) {
                         validate46.errors = [
                           {
-                            instancePath: instancePath + "/packageVersion",
-                            schemaPath: "#/properties/packageVersion/minLength",
-                            keyword: "minLength",
-                            params: { limit: 1 },
-                            message: "must NOT have fewer than 1 characters",
+                            instancePath:
+                              instancePath + "/selectionPolicyVersion",
+                            schemaPath:
+                              "#/properties/selectionPolicyVersion/minimum",
+                            keyword: "minimum",
+                            params: { comparison: ">=", limit: 1 },
+                            message: "must be >= 1",
                           },
                         ];
                         return false;
                       }
                     }
-                  } else {
-                    validate46.errors = [
-                      {
-                        instancePath: instancePath + "/packageVersion",
-                        schemaPath: "#/properties/packageVersion/type",
-                        keyword: "type",
-                        params: { type: "string" },
-                        message: "must be string",
-                      },
-                    ];
-                    return false;
                   }
                 }
-                var valid0 = _errs5 === errors;
+                var valid0 = _errs6 === errors;
               } else {
                 var valid0 = true;
-              }
-              if (valid0) {
-                if (data.selector !== undefined) {
-                  let data3 = data.selector;
-                  const _errs7 = errors;
-                  if (errors === _errs7) {
-                    if (typeof data3 === "string") {
-                      if (func2(data3) > 1024) {
-                        validate46.errors = [
-                          {
-                            instancePath: instancePath + "/selector",
-                            schemaPath: "#/properties/selector/maxLength",
-                            keyword: "maxLength",
-                            params: { limit: 1024 },
-                            message: "must NOT have more than 1024 characters",
-                          },
-                        ];
-                        return false;
-                      } else {
-                        if (func2(data3) < 1) {
-                          validate46.errors = [
-                            {
-                              instancePath: instancePath + "/selector",
-                              schemaPath: "#/properties/selector/minLength",
-                              keyword: "minLength",
-                              params: { limit: 1 },
-                              message: "must NOT have fewer than 1 characters",
-                            },
-                          ];
-                          return false;
-                        }
-                      }
-                    } else {
-                      validate46.errors = [
-                        {
-                          instancePath: instancePath + "/selector",
-                          schemaPath: "#/properties/selector/type",
-                          keyword: "type",
-                          params: { type: "string" },
-                          message: "must be string",
-                        },
-                      ];
-                      return false;
-                    }
-                  }
-                  var valid0 = _errs7 === errors;
-                } else {
-                  var valid0 = true;
-                }
-                if (valid0) {
-                  if (data.sourceCommit !== undefined) {
-                    let data4 = data.sourceCommit;
-                    const _errs9 = errors;
-                    if (errors === _errs9) {
-                      if (typeof data4 === "string") {
-                        if (!pattern100.test(data4)) {
-                          validate46.errors = [
-                            {
-                              instancePath: instancePath + "/sourceCommit",
-                              schemaPath: "#/properties/sourceCommit/pattern",
-                              keyword: "pattern",
-                              params: { pattern: "^[0-9a-f]{40}$" },
-                              message:
-                                'must match pattern "' + "^[0-9a-f]{40}$" + '"',
-                            },
-                          ];
-                          return false;
-                        }
-                      } else {
-                        validate46.errors = [
-                          {
-                            instancePath: instancePath + "/sourceCommit",
-                            schemaPath: "#/properties/sourceCommit/type",
-                            keyword: "type",
-                            params: { type: "string" },
-                            message: "must be string",
-                          },
-                        ];
-                        return false;
-                      }
-                    }
-                    var valid0 = _errs9 === errors;
-                  } else {
-                    var valid0 = true;
-                  }
-                  if (valid0) {
-                    if (data.archiveSha256 !== undefined) {
-                      let data5 = data.archiveSha256;
-                      const _errs11 = errors;
-                      const _errs12 = errors;
-                      if (errors === _errs12) {
-                        if (typeof data5 === "string") {
-                          if (!pattern37.test(data5)) {
-                            validate46.errors = [
-                              {
-                                instancePath: instancePath + "/archiveSha256",
-                                schemaPath: "#/$defs/digest/pattern",
-                                keyword: "pattern",
-                                params: { pattern: "^[0-9a-f]{64}$" },
-                                message:
-                                  'must match pattern "' +
-                                  "^[0-9a-f]{64}$" +
-                                  '"',
-                              },
-                            ];
-                            return false;
-                          }
-                        } else {
-                          validate46.errors = [
-                            {
-                              instancePath: instancePath + "/archiveSha256",
-                              schemaPath: "#/$defs/digest/type",
-                              keyword: "type",
-                              params: { type: "string" },
-                              message: "must be string",
-                            },
-                          ];
-                          return false;
-                        }
-                      }
-                      var valid0 = _errs11 === errors;
-                    } else {
-                      var valid0 = true;
-                    }
-                    if (valid0) {
-                      if (data.installedPayloadSha256 !== undefined) {
-                        let data6 = data.installedPayloadSha256;
-                        const _errs14 = errors;
-                        const _errs15 = errors;
-                        if (errors === _errs15) {
-                          if (typeof data6 === "string") {
-                            if (!pattern37.test(data6)) {
-                              validate46.errors = [
-                                {
-                                  instancePath:
-                                    instancePath + "/installedPayloadSha256",
-                                  schemaPath: "#/$defs/digest/pattern",
-                                  keyword: "pattern",
-                                  params: { pattern: "^[0-9a-f]{64}$" },
-                                  message:
-                                    'must match pattern "' +
-                                    "^[0-9a-f]{64}$" +
-                                    '"',
-                                },
-                              ];
-                              return false;
-                            }
-                          } else {
-                            validate46.errors = [
-                              {
-                                instancePath:
-                                  instancePath + "/installedPayloadSha256",
-                                schemaPath: "#/$defs/digest/type",
-                                keyword: "type",
-                                params: { type: "string" },
-                                message: "must be string",
-                              },
-                            ];
-                            return false;
-                          }
-                        }
-                        var valid0 = _errs14 === errors;
-                      } else {
-                        var valid0 = true;
-                      }
-                      if (valid0) {
-                        if (data.dependencyClosureSha256 !== undefined) {
-                          let data7 = data.dependencyClosureSha256;
-                          const _errs17 = errors;
-                          const _errs18 = errors;
-                          if (errors === _errs18) {
-                            if (typeof data7 === "string") {
-                              if (!pattern37.test(data7)) {
-                                validate46.errors = [
-                                  {
-                                    instancePath:
-                                      instancePath + "/dependencyClosureSha256",
-                                    schemaPath: "#/$defs/digest/pattern",
-                                    keyword: "pattern",
-                                    params: { pattern: "^[0-9a-f]{64}$" },
-                                    message:
-                                      'must match pattern "' +
-                                      "^[0-9a-f]{64}$" +
-                                      '"',
-                                  },
-                                ];
-                                return false;
-                              }
-                            } else {
-                              validate46.errors = [
-                                {
-                                  instancePath:
-                                    instancePath + "/dependencyClosureSha256",
-                                  schemaPath: "#/$defs/digest/type",
-                                  keyword: "type",
-                                  params: { type: "string" },
-                                  message: "must be string",
-                                },
-                              ];
-                              return false;
-                            }
-                          }
-                          var valid0 = _errs17 === errors;
-                        } else {
-                          var valid0 = true;
-                        }
-                        if (valid0) {
-                          if (data.runtimeTarget !== undefined) {
-                            let data8 = data.runtimeTarget;
-                            const _errs20 = errors;
-                            if (errors === _errs20) {
-                              if (typeof data8 === "string") {
-                                if (func2(data8) > 128) {
-                                  validate46.errors = [
-                                    {
-                                      instancePath:
-                                        instancePath + "/runtimeTarget",
-                                      schemaPath:
-                                        "#/properties/runtimeTarget/maxLength",
-                                      keyword: "maxLength",
-                                      params: { limit: 128 },
-                                      message:
-                                        "must NOT have more than 128 characters",
-                                    },
-                                  ];
-                                  return false;
-                                } else {
-                                  if (func2(data8) < 1) {
-                                    validate46.errors = [
-                                      {
-                                        instancePath:
-                                          instancePath + "/runtimeTarget",
-                                        schemaPath:
-                                          "#/properties/runtimeTarget/minLength",
-                                        keyword: "minLength",
-                                        params: { limit: 1 },
-                                        message:
-                                          "must NOT have fewer than 1 characters",
-                                      },
-                                    ];
-                                    return false;
-                                  }
-                                }
-                              } else {
-                                validate46.errors = [
-                                  {
-                                    instancePath:
-                                      instancePath + "/runtimeTarget",
-                                    schemaPath:
-                                      "#/properties/runtimeTarget/type",
-                                    keyword: "type",
-                                    params: { type: "string" },
-                                    message: "must be string",
-                                  },
-                                ];
-                                return false;
-                              }
-                            }
-                            var valid0 = _errs20 === errors;
-                          } else {
-                            var valid0 = true;
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
               }
             }
           }
@@ -12967,7 +13018,7 @@ function validate43(
     dynamicAnchors = {},
   } = {},
 ) {
-  /*# sourceURL="https://haddenindustries.com/ontology/contracts/v1/ontology-loader-policy.v1.schema.json" */ let vErrors =
+  /*# sourceURL="https://haddenindustries.com/ontology/contracts/v1/ontology-loader-policy.schema.json" */ let vErrors =
     null;
   let errors = 0;
   const evaluated0 = validate43.evaluated;
@@ -12977,41 +13028,474 @@ function validate43(
   if (evaluated0.dynamicItems) {
     evaluated0.items = undefined;
   }
+  const _errs2 = errors;
+  let valid1 = true;
+  const _errs3 = errors;
+  if (data && typeof data == "object" && !Array.isArray(data)) {
+    let missing0;
+    if (data.schemaVersion === undefined && (missing0 = "schemaVersion")) {
+      const err0 = {};
+      if (vErrors === null) {
+        vErrors = [err0];
+      } else {
+        vErrors.push(err0);
+      }
+      errors++;
+    } else {
+      if (data.schemaVersion !== undefined) {
+        if (1 !== data.schemaVersion) {
+          const err1 = {};
+          if (vErrors === null) {
+            vErrors = [err1];
+          } else {
+            vErrors.push(err1);
+          }
+          errors++;
+        }
+      }
+    }
+  }
+  var _valid0 = _errs3 === errors;
+  errors = _errs2;
+  if (vErrors !== null) {
+    if (_errs2) {
+      vErrors.length = _errs2;
+    } else {
+      vErrors = null;
+    }
+  }
+  let ifClause0;
+  if (_valid0) {
+    const _errs5 = errors;
+    if (data && typeof data == "object" && !Array.isArray(data)) {
+      if (data.policy !== undefined) {
+        let data1 = data.policy;
+        const _errs6 = errors;
+        if (errors === _errs6) {
+          if (data1 && typeof data1 == "object" && !Array.isArray(data1)) {
+            if (data1.owlapiArtifact !== undefined) {
+              if (
+                !validate44(data1.owlapiArtifact, {
+                  instancePath: instancePath + "/policy/owlapiArtifact",
+                  parentData: data1,
+                  parentDataProperty: "owlapiArtifact",
+                  rootData,
+                  dynamicAnchors,
+                })
+              ) {
+                vErrors =
+                  vErrors === null
+                    ? validate44.errors
+                    : vErrors.concat(validate44.errors);
+                errors = vErrors.length;
+              }
+            }
+          } else {
+            validate43.errors = [
+              {
+                instancePath: instancePath + "/policy",
+                schemaPath: "#/allOf/0/then/properties/policy/type",
+                keyword: "type",
+                params: { type: "object" },
+                message: "must be object",
+              },
+            ];
+            return false;
+          }
+        }
+      }
+    }
+    var _valid0 = _errs5 === errors;
+    valid1 = _valid0;
+    if (valid1) {
+      var props0 = {};
+      props0.policy = true;
+      props0.schemaVersion = true;
+    }
+    ifClause0 = "then";
+  } else {
+    const _errs9 = errors;
+    if (data && typeof data == "object" && !Array.isArray(data)) {
+      if (data.policy !== undefined) {
+        let data3 = data.policy;
+        const _errs10 = errors;
+        if (errors === _errs10) {
+          if (data3 && typeof data3 == "object" && !Array.isArray(data3)) {
+            if (data3.owlapiArtifact !== undefined) {
+              let data4 = data3.owlapiArtifact;
+              const _errs12 = errors;
+              if (errors === _errs12) {
+                if (
+                  data4 &&
+                  typeof data4 == "object" &&
+                  !Array.isArray(data4)
+                ) {
+                  let missing1;
+                  if (
+                    (data4.packageName === undefined &&
+                      (missing1 = "packageName")) ||
+                    (data4.packageVersion === undefined &&
+                      (missing1 = "packageVersion")) ||
+                    (data4.installedClosureSha256 === undefined &&
+                      (missing1 = "installedClosureSha256")) ||
+                    (data4.runtimeTarget === undefined &&
+                      (missing1 = "runtimeTarget"))
+                  ) {
+                    validate43.errors = [
+                      {
+                        instancePath: instancePath + "/policy/owlapiArtifact",
+                        schemaPath:
+                          "#/allOf/0/else/properties/policy/properties/owlapiArtifact/required",
+                        keyword: "required",
+                        params: { missingProperty: missing1 },
+                        message:
+                          "must have required property '" + missing1 + "'",
+                      },
+                    ];
+                    return false;
+                  } else {
+                    const _errs14 = errors;
+                    for (const key0 in data4) {
+                      if (!(
+                        key0 === "packageName" ||
+                        key0 === "packageVersion" ||
+                        key0 === "installedClosureSha256" ||
+                        key0 === "runtimeTarget"
+                      )) {
+                        validate43.errors = [
+                          {
+                            instancePath:
+                              instancePath + "/policy/owlapiArtifact",
+                            schemaPath:
+                              "#/allOf/0/else/properties/policy/properties/owlapiArtifact/additionalProperties",
+                            keyword: "additionalProperties",
+                            params: { additionalProperty: key0 },
+                            message: "must NOT have additional properties",
+                          },
+                        ];
+                        return false;
+                        break;
+                      }
+                    }
+                    if (_errs14 === errors) {
+                      if (data4.packageName !== undefined) {
+                        let data5 = data4.packageName;
+                        const _errs15 = errors;
+                        if (errors === _errs15) {
+                          if (typeof data5 === "string") {
+                            if (func2(data5) > 200) {
+                              validate43.errors = [
+                                {
+                                  instancePath:
+                                    instancePath +
+                                    "/policy/owlapiArtifact/packageName",
+                                  schemaPath:
+                                    "#/allOf/0/else/properties/policy/properties/owlapiArtifact/properties/packageName/maxLength",
+                                  keyword: "maxLength",
+                                  params: { limit: 200 },
+                                  message:
+                                    "must NOT have more than 200 characters",
+                                },
+                              ];
+                              return false;
+                            } else {
+                              if (func2(data5) < 1) {
+                                validate43.errors = [
+                                  {
+                                    instancePath:
+                                      instancePath +
+                                      "/policy/owlapiArtifact/packageName",
+                                    schemaPath:
+                                      "#/allOf/0/else/properties/policy/properties/owlapiArtifact/properties/packageName/minLength",
+                                    keyword: "minLength",
+                                    params: { limit: 1 },
+                                    message:
+                                      "must NOT have fewer than 1 characters",
+                                  },
+                                ];
+                                return false;
+                              }
+                            }
+                          } else {
+                            validate43.errors = [
+                              {
+                                instancePath:
+                                  instancePath +
+                                  "/policy/owlapiArtifact/packageName",
+                                schemaPath:
+                                  "#/allOf/0/else/properties/policy/properties/owlapiArtifact/properties/packageName/type",
+                                keyword: "type",
+                                params: { type: "string" },
+                                message: "must be string",
+                              },
+                            ];
+                            return false;
+                          }
+                        }
+                        var valid7 = _errs15 === errors;
+                      } else {
+                        var valid7 = true;
+                      }
+                      if (valid7) {
+                        if (data4.packageVersion !== undefined) {
+                          let data6 = data4.packageVersion;
+                          const _errs17 = errors;
+                          if (errors === _errs17) {
+                            if (typeof data6 === "string") {
+                              if (func2(data6) > 128) {
+                                validate43.errors = [
+                                  {
+                                    instancePath:
+                                      instancePath +
+                                      "/policy/owlapiArtifact/packageVersion",
+                                    schemaPath:
+                                      "#/allOf/0/else/properties/policy/properties/owlapiArtifact/properties/packageVersion/maxLength",
+                                    keyword: "maxLength",
+                                    params: { limit: 128 },
+                                    message:
+                                      "must NOT have more than 128 characters",
+                                  },
+                                ];
+                                return false;
+                              } else {
+                                if (func2(data6) < 1) {
+                                  validate43.errors = [
+                                    {
+                                      instancePath:
+                                        instancePath +
+                                        "/policy/owlapiArtifact/packageVersion",
+                                      schemaPath:
+                                        "#/allOf/0/else/properties/policy/properties/owlapiArtifact/properties/packageVersion/minLength",
+                                      keyword: "minLength",
+                                      params: { limit: 1 },
+                                      message:
+                                        "must NOT have fewer than 1 characters",
+                                    },
+                                  ];
+                                  return false;
+                                }
+                              }
+                            } else {
+                              validate43.errors = [
+                                {
+                                  instancePath:
+                                    instancePath +
+                                    "/policy/owlapiArtifact/packageVersion",
+                                  schemaPath:
+                                    "#/allOf/0/else/properties/policy/properties/owlapiArtifact/properties/packageVersion/type",
+                                  keyword: "type",
+                                  params: { type: "string" },
+                                  message: "must be string",
+                                },
+                              ];
+                              return false;
+                            }
+                          }
+                          var valid7 = _errs17 === errors;
+                        } else {
+                          var valid7 = true;
+                        }
+                        if (valid7) {
+                          if (data4.installedClosureSha256 !== undefined) {
+                            let data7 = data4.installedClosureSha256;
+                            const _errs19 = errors;
+                            const _errs20 = errors;
+                            if (errors === _errs20) {
+                              if (typeof data7 === "string") {
+                                if (!pattern37.test(data7)) {
+                                  validate43.errors = [
+                                    {
+                                      instancePath:
+                                        instancePath +
+                                        "/policy/owlapiArtifact/installedClosureSha256",
+                                      schemaPath:
+                                        "ontology-contract-common.v1.schema.json#/$defs/digest/pattern",
+                                      keyword: "pattern",
+                                      params: { pattern: "^[0-9a-f]{64}$" },
+                                      message:
+                                        'must match pattern "' +
+                                        "^[0-9a-f]{64}$" +
+                                        '"',
+                                    },
+                                  ];
+                                  return false;
+                                }
+                              } else {
+                                validate43.errors = [
+                                  {
+                                    instancePath:
+                                      instancePath +
+                                      "/policy/owlapiArtifact/installedClosureSha256",
+                                    schemaPath:
+                                      "ontology-contract-common.v1.schema.json#/$defs/digest/type",
+                                    keyword: "type",
+                                    params: { type: "string" },
+                                    message: "must be string",
+                                  },
+                                ];
+                                return false;
+                              }
+                            }
+                            var valid7 = _errs19 === errors;
+                          } else {
+                            var valid7 = true;
+                          }
+                          if (valid7) {
+                            if (data4.runtimeTarget !== undefined) {
+                              let data8 = data4.runtimeTarget;
+                              const _errs22 = errors;
+                              if (errors === _errs22) {
+                                if (typeof data8 === "string") {
+                                  if (func2(data8) > 128) {
+                                    validate43.errors = [
+                                      {
+                                        instancePath:
+                                          instancePath +
+                                          "/policy/owlapiArtifact/runtimeTarget",
+                                        schemaPath:
+                                          "#/allOf/0/else/properties/policy/properties/owlapiArtifact/properties/runtimeTarget/maxLength",
+                                        keyword: "maxLength",
+                                        params: { limit: 128 },
+                                        message:
+                                          "must NOT have more than 128 characters",
+                                      },
+                                    ];
+                                    return false;
+                                  } else {
+                                    if (func2(data8) < 1) {
+                                      validate43.errors = [
+                                        {
+                                          instancePath:
+                                            instancePath +
+                                            "/policy/owlapiArtifact/runtimeTarget",
+                                          schemaPath:
+                                            "#/allOf/0/else/properties/policy/properties/owlapiArtifact/properties/runtimeTarget/minLength",
+                                          keyword: "minLength",
+                                          params: { limit: 1 },
+                                          message:
+                                            "must NOT have fewer than 1 characters",
+                                        },
+                                      ];
+                                      return false;
+                                    }
+                                  }
+                                } else {
+                                  validate43.errors = [
+                                    {
+                                      instancePath:
+                                        instancePath +
+                                        "/policy/owlapiArtifact/runtimeTarget",
+                                      schemaPath:
+                                        "#/allOf/0/else/properties/policy/properties/owlapiArtifact/properties/runtimeTarget/type",
+                                      keyword: "type",
+                                      params: { type: "string" },
+                                      message: "must be string",
+                                    },
+                                  ];
+                                  return false;
+                                }
+                              }
+                              var valid7 = _errs22 === errors;
+                            } else {
+                              var valid7 = true;
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                } else {
+                  validate43.errors = [
+                    {
+                      instancePath: instancePath + "/policy/owlapiArtifact",
+                      schemaPath:
+                        "#/allOf/0/else/properties/policy/properties/owlapiArtifact/type",
+                      keyword: "type",
+                      params: { type: "object" },
+                      message: "must be object",
+                    },
+                  ];
+                  return false;
+                }
+              }
+            }
+          } else {
+            validate43.errors = [
+              {
+                instancePath: instancePath + "/policy",
+                schemaPath: "#/allOf/0/else/properties/policy/type",
+                keyword: "type",
+                params: { type: "object" },
+                message: "must be object",
+              },
+            ];
+            return false;
+          }
+        }
+      }
+    }
+    var _valid0 = _errs9 === errors;
+    valid1 = _valid0;
+    if (valid1) {
+      if (props0 !== true) {
+        props0 = props0 || {};
+        props0.policy = true;
+      }
+    }
+    ifClause0 = "else";
+  }
+  if (!valid1) {
+    const err2 = {
+      instancePath,
+      schemaPath: "#/allOf/0/if",
+      keyword: "if",
+      params: { failingKeyword: ifClause0 },
+      message: 'must match "' + ifClause0 + '" schema',
+    };
+    if (vErrors === null) {
+      vErrors = [err2];
+    } else {
+      vErrors.push(err2);
+    }
+    errors++;
+    validate43.errors = vErrors;
+    return false;
+  }
   if (errors === 0) {
     if (data && typeof data == "object" && !Array.isArray(data)) {
-      let missing0;
+      let missing2;
       if (
-        (data.schemaVersion === undefined && (missing0 = "schemaVersion")) ||
-        (data.kind === undefined && (missing0 = "kind")) ||
+        (data.schemaVersion === undefined && (missing2 = "schemaVersion")) ||
+        (data.kind === undefined && (missing2 = "kind")) ||
         (data.loaderProfileFingerprint === undefined &&
-          (missing0 = "loaderProfileFingerprint")) ||
-        (data.policy === undefined && (missing0 = "policy"))
+          (missing2 = "loaderProfileFingerprint")) ||
+        (data.policy === undefined && (missing2 = "policy"))
       ) {
         validate43.errors = [
           {
             instancePath,
             schemaPath: "#/required",
             keyword: "required",
-            params: { missingProperty: missing0 },
-            message: "must have required property '" + missing0 + "'",
+            params: { missingProperty: missing2 },
+            message: "must have required property '" + missing2 + "'",
           },
         ];
         return false;
       } else {
-        const _errs1 = errors;
-        for (const key0 in data) {
+        const _errs24 = errors;
+        for (const key1 in data) {
           if (!(
-            key0 === "schemaVersion" ||
-            key0 === "kind" ||
-            key0 === "loaderProfileFingerprint" ||
-            key0 === "policy"
+            key1 === "schemaVersion" ||
+            key1 === "kind" ||
+            key1 === "loaderProfileFingerprint" ||
+            key1 === "policy"
           )) {
             validate43.errors = [
               {
                 instancePath,
                 schemaPath: "#/additionalProperties",
                 keyword: "additionalProperties",
-                params: { additionalProperty: key0 },
+                params: { additionalProperty: key1 },
                 message: "must NOT have additional properties",
               },
             ];
@@ -13019,28 +13503,31 @@ function validate43(
             break;
           }
         }
-        if (_errs1 === errors) {
+        if (_errs24 === errors) {
           if (data.schemaVersion !== undefined) {
-            const _errs2 = errors;
-            if (1 !== data.schemaVersion) {
+            let data9 = data.schemaVersion;
+            const _errs25 = errors;
+            if (!(data9 === 1 || data9 === 2)) {
               validate43.errors = [
                 {
                   instancePath: instancePath + "/schemaVersion",
-                  schemaPath: "#/properties/schemaVersion/const",
-                  keyword: "const",
-                  params: { allowedValue: 1 },
-                  message: "must be equal to constant",
+                  schemaPath: "#/properties/schemaVersion/enum",
+                  keyword: "enum",
+                  params: {
+                    allowedValues: schema140.properties.schemaVersion.enum,
+                  },
+                  message: "must be equal to one of the allowed values",
                 },
               ];
               return false;
             }
-            var valid0 = _errs2 === errors;
+            var valid9 = _errs25 === errors;
           } else {
-            var valid0 = true;
+            var valid9 = true;
           }
-          if (valid0) {
+          if (valid9) {
             if (data.kind !== undefined) {
-              const _errs3 = errors;
+              const _errs26 = errors;
               if ("loader-policy" !== data.kind) {
                 validate43.errors = [
                   {
@@ -13053,18 +13540,18 @@ function validate43(
                 ];
                 return false;
               }
-              var valid0 = _errs3 === errors;
+              var valid9 = _errs26 === errors;
             } else {
-              var valid0 = true;
+              var valid9 = true;
             }
-            if (valid0) {
+            if (valid9) {
               if (data.loaderProfileFingerprint !== undefined) {
-                let data2 = data.loaderProfileFingerprint;
-                const _errs4 = errors;
-                const _errs5 = errors;
-                if (errors === _errs5) {
-                  if (typeof data2 === "string") {
-                    if (!pattern37.test(data2)) {
+                let data11 = data.loaderProfileFingerprint;
+                const _errs27 = errors;
+                const _errs28 = errors;
+                if (errors === _errs28) {
+                  if (typeof data11 === "string") {
+                    if (!pattern37.test(data11)) {
                       validate43.errors = [
                         {
                           instancePath:
@@ -13094,33 +13581,33 @@ function validate43(
                     return false;
                   }
                 }
-                var valid0 = _errs4 === errors;
+                var valid9 = _errs27 === errors;
               } else {
-                var valid0 = true;
+                var valid9 = true;
               }
-              if (valid0) {
+              if (valid9) {
                 if (data.policy !== undefined) {
-                  let data3 = data.policy;
-                  const _errs7 = errors;
-                  const _errs9 = errors;
-                  const _errs10 = errors;
-                  const _errs12 = errors;
-                  let valid4 = false;
+                  let data12 = data.policy;
+                  const _errs30 = errors;
+                  const _errs32 = errors;
+                  const _errs33 = errors;
+                  const _errs35 = errors;
+                  let valid13 = false;
                   let passing0 = null;
-                  const _errs13 = errors;
-                  if (errors === _errs13) {
+                  const _errs36 = errors;
+                  if (errors === _errs36) {
                     if (
-                      data3 &&
-                      typeof data3 == "object" &&
-                      !Array.isArray(data3)
+                      data12 &&
+                      typeof data12 == "object" &&
+                      !Array.isArray(data12)
                     ) {
-                      if (data3.validationProfileId !== undefined) {
-                        const _errs15 = errors;
+                      if (data12.validationProfileId !== undefined) {
+                        const _errs38 = errors;
                         if (
                           "ontology-source-document-heuristic-v1" !==
-                          data3.validationProfileId
+                          data12.validationProfileId
                         ) {
-                          const err0 = {
+                          const err3 = {
                             instancePath:
                               instancePath + "/policy/validationProfileId",
                             schemaPath:
@@ -13133,21 +13620,21 @@ function validate43(
                             message: "must be equal to constant",
                           };
                           if (vErrors === null) {
-                            vErrors = [err0];
+                            vErrors = [err3];
                           } else {
-                            vErrors.push(err0);
+                            vErrors.push(err3);
                           }
                           errors++;
                         }
-                        var valid5 = _errs15 === errors;
+                        var valid14 = _errs38 === errors;
                       } else {
-                        var valid5 = true;
+                        var valid14 = true;
                       }
-                      if (valid5) {
-                        if (data3.parseMode !== undefined) {
-                          const _errs16 = errors;
-                          if ("compatible" !== data3.parseMode) {
-                            const err1 = {
+                      if (valid14) {
+                        if (data12.parseMode !== undefined) {
+                          const _errs39 = errors;
+                          if ("compatible" !== data12.parseMode) {
+                            const err4 = {
                               instancePath: instancePath + "/policy/parseMode",
                               schemaPath:
                                 "ontology-contract-common.v1.schema.json#/$defs/documentValidationProfile/oneOf/0/properties/parseMode/const",
@@ -13156,41 +13643,41 @@ function validate43(
                               message: "must be equal to constant",
                             };
                             if (vErrors === null) {
-                              vErrors = [err1];
+                              vErrors = [err4];
                             } else {
-                              vErrors.push(err1);
+                              vErrors.push(err4);
                             }
                             errors++;
                           }
-                          var valid5 = _errs16 === errors;
+                          var valid14 = _errs39 === errors;
                         } else {
-                          var valid5 = true;
+                          var valid14 = true;
                         }
                       }
                     }
                   }
-                  var _valid0 = _errs13 === errors;
-                  if (_valid0) {
-                    valid4 = true;
+                  var _valid1 = _errs36 === errors;
+                  if (_valid1) {
+                    valid13 = true;
                     passing0 = 0;
-                    var props0 = {};
-                    props0.validationProfileId = true;
-                    props0.parseMode = true;
+                    var props1 = {};
+                    props1.validationProfileId = true;
+                    props1.parseMode = true;
                   }
-                  const _errs17 = errors;
-                  if (errors === _errs17) {
+                  const _errs40 = errors;
+                  if (errors === _errs40) {
                     if (
-                      data3 &&
-                      typeof data3 == "object" &&
-                      !Array.isArray(data3)
+                      data12 &&
+                      typeof data12 == "object" &&
+                      !Array.isArray(data12)
                     ) {
-                      if (data3.validationProfileId !== undefined) {
-                        const _errs19 = errors;
+                      if (data12.validationProfileId !== undefined) {
+                        const _errs42 = errors;
                         if (
                           "ontology-source-document-v1" !==
-                          data3.validationProfileId
+                          data12.validationProfileId
                         ) {
-                          const err2 = {
+                          const err5 = {
                             instancePath:
                               instancePath + "/policy/validationProfileId",
                             schemaPath:
@@ -13202,21 +13689,21 @@ function validate43(
                             message: "must be equal to constant",
                           };
                           if (vErrors === null) {
-                            vErrors = [err2];
+                            vErrors = [err5];
                           } else {
-                            vErrors.push(err2);
+                            vErrors.push(err5);
                           }
                           errors++;
                         }
-                        var valid6 = _errs19 === errors;
+                        var valid15 = _errs42 === errors;
                       } else {
-                        var valid6 = true;
+                        var valid15 = true;
                       }
-                      if (valid6) {
-                        if (data3.parseMode !== undefined) {
-                          const _errs20 = errors;
-                          if ("preserve" !== data3.parseMode) {
-                            const err3 = {
+                      if (valid15) {
+                        if (data12.parseMode !== undefined) {
+                          const _errs43 = errors;
+                          if ("preserve" !== data12.parseMode) {
+                            const err6 = {
                               instancePath: instancePath + "/policy/parseMode",
                               schemaPath:
                                 "ontology-contract-common.v1.schema.json#/$defs/documentValidationProfile/oneOf/1/properties/parseMode/const",
@@ -13225,36 +13712,36 @@ function validate43(
                               message: "must be equal to constant",
                             };
                             if (vErrors === null) {
-                              vErrors = [err3];
+                              vErrors = [err6];
                             } else {
-                              vErrors.push(err3);
+                              vErrors.push(err6);
                             }
                             errors++;
                           }
-                          var valid6 = _errs20 === errors;
+                          var valid15 = _errs43 === errors;
                         } else {
-                          var valid6 = true;
+                          var valid15 = true;
                         }
                       }
                     }
                   }
-                  var _valid0 = _errs17 === errors;
-                  if (_valid0 && valid4) {
-                    valid4 = false;
+                  var _valid1 = _errs40 === errors;
+                  if (_valid1 && valid13) {
+                    valid13 = false;
                     passing0 = [passing0, 1];
                   } else {
-                    if (_valid0) {
-                      valid4 = true;
+                    if (_valid1) {
+                      valid13 = true;
                       passing0 = 1;
-                      if (props0 !== true) {
-                        props0 = props0 || {};
-                        props0.validationProfileId = true;
-                        props0.parseMode = true;
+                      if (props1 !== true) {
+                        props1 = props1 || {};
+                        props1.validationProfileId = true;
+                        props1.parseMode = true;
                       }
                     }
                   }
-                  if (!valid4) {
-                    const err4 = {
+                  if (!valid13) {
+                    const err7 = {
                       instancePath: instancePath + "/policy",
                       schemaPath:
                         "ontology-contract-common.v1.schema.json#/$defs/documentValidationProfile/oneOf",
@@ -13263,35 +13750,35 @@ function validate43(
                       message: "must match exactly one schema in oneOf",
                     };
                     if (vErrors === null) {
-                      vErrors = [err4];
+                      vErrors = [err7];
                     } else {
-                      vErrors.push(err4);
+                      vErrors.push(err7);
                     }
                     errors++;
                     validate43.errors = vErrors;
                     return false;
                   } else {
-                    errors = _errs12;
+                    errors = _errs35;
                     if (vErrors !== null) {
-                      if (_errs12) {
-                        vErrors.length = _errs12;
+                      if (_errs35) {
+                        vErrors.length = _errs35;
                       } else {
                         vErrors = null;
                       }
                     }
                   }
-                  if (errors === _errs10) {
+                  if (errors === _errs33) {
                     if (
-                      data3 &&
-                      typeof data3 == "object" &&
-                      !Array.isArray(data3)
+                      data12 &&
+                      typeof data12 == "object" &&
+                      !Array.isArray(data12)
                     ) {
-                      let missing1;
+                      let missing3;
                       if (
-                        (data3.validationProfileId === undefined &&
-                          (missing1 = "validationProfileId")) ||
-                        (data3.parseMode === undefined &&
-                          (missing1 = "parseMode"))
+                        (data12.validationProfileId === undefined &&
+                          (missing3 = "validationProfileId")) ||
+                        (data12.parseMode === undefined &&
+                          (missing3 = "parseMode"))
                       ) {
                         validate43.errors = [
                           {
@@ -13299,9 +13786,9 @@ function validate43(
                             schemaPath:
                               "ontology-contract-common.v1.schema.json#/$defs/documentValidationProfile/required",
                             keyword: "required",
-                            params: { missingProperty: missing1 },
+                            params: { missingProperty: missing3 },
                             message:
-                              "must have required property '" + missing1 + "'",
+                              "must have required property '" + missing3 + "'",
                           },
                         ];
                         return false;
@@ -13320,73 +13807,73 @@ function validate43(
                       return false;
                     }
                   }
-                  var valid2 = _errs9 === errors;
-                  if (valid2) {
-                    const _errs21 = errors;
-                    const _errs22 = errors;
-                    let valid7 = true;
-                    const _errs23 = errors;
+                  var valid11 = _errs32 === errors;
+                  if (valid11) {
+                    const _errs44 = errors;
+                    const _errs45 = errors;
+                    let valid16 = true;
+                    const _errs46 = errors;
                     if (
-                      data3 &&
-                      typeof data3 == "object" &&
-                      !Array.isArray(data3)
+                      data12 &&
+                      typeof data12 == "object" &&
+                      !Array.isArray(data12)
                     ) {
-                      let missing2;
+                      let missing4;
                       if (
-                        data3.transportPolicy === undefined &&
-                        (missing2 = "transportPolicy")
+                        data12.transportPolicy === undefined &&
+                        (missing4 = "transportPolicy")
                       ) {
-                        const err5 = {};
+                        const err8 = {};
                         if (vErrors === null) {
-                          vErrors = [err5];
+                          vErrors = [err8];
                         } else {
-                          vErrors.push(err5);
+                          vErrors.push(err8);
                         }
                         errors++;
                       } else {
-                        if (data3.transportPolicy !== undefined) {
+                        if (data12.transportPolicy !== undefined) {
                           if (
                             "https-preferred-anonymous-public-snapshots-v2" !==
-                            data3.transportPolicy
+                            data12.transportPolicy
                           ) {
-                            const err6 = {};
+                            const err9 = {};
                             if (vErrors === null) {
-                              vErrors = [err6];
+                              vErrors = [err9];
                             } else {
-                              vErrors.push(err6);
+                              vErrors.push(err9);
                             }
                             errors++;
                           }
                         }
                       }
                     }
-                    var _valid1 = _errs23 === errors;
-                    errors = _errs22;
+                    var _valid2 = _errs46 === errors;
+                    errors = _errs45;
                     if (vErrors !== null) {
-                      if (_errs22) {
-                        vErrors.length = _errs22;
+                      if (_errs45) {
+                        vErrors.length = _errs45;
                       } else {
                         vErrors = null;
                       }
                     }
-                    if (_valid1) {
-                      const _errs25 = errors;
+                    if (_valid2) {
+                      const _errs48 = errors;
                       if (
-                        data3 &&
-                        typeof data3 == "object" &&
-                        !Array.isArray(data3)
+                        data12 &&
+                        typeof data12 == "object" &&
+                        !Array.isArray(data12)
                       ) {
-                        if (data3.requestVariant !== undefined) {
-                          let data9 = data3.requestVariant;
-                          const _errs26 = errors;
-                          if (errors === _errs26) {
+                        if (data12.requestVariant !== undefined) {
+                          let data18 = data12.requestVariant;
+                          const _errs49 = errors;
+                          if (errors === _errs49) {
                             if (
-                              data9 &&
-                              typeof data9 == "object" &&
-                              !Array.isArray(data9)
+                              data18 &&
+                              typeof data18 == "object" &&
+                              !Array.isArray(data18)
                             ) {
-                              if (data9.selectionPolicyVersion !== undefined) {
-                                if (2 !== data9.selectionPolicyVersion) {
+                              if (data18.selectionPolicyVersion !== undefined) {
+                                if (2 !== data18.selectionPolicyVersion) {
                                   validate43.errors = [
                                     {
                                       instancePath:
@@ -13419,16 +13906,16 @@ function validate43(
                           }
                         }
                       }
-                      var _valid1 = _errs25 === errors;
-                      valid7 = _valid1;
-                      if (valid7) {
-                        var props1 = {};
-                        props1.requestVariant = true;
-                        props1.transportPolicy = true;
+                      var _valid2 = _errs48 === errors;
+                      valid16 = _valid2;
+                      if (valid16) {
+                        var props2 = {};
+                        props2.requestVariant = true;
+                        props2.transportPolicy = true;
                       }
                     }
-                    if (!valid7) {
-                      const err7 = {
+                    if (!valid16) {
+                      const err10 = {
                         instancePath: instancePath + "/policy",
                         schemaPath: "#/properties/policy/allOf/1/if",
                         keyword: "if",
@@ -13436,91 +13923,91 @@ function validate43(
                         message: 'must match "then" schema',
                       };
                       if (vErrors === null) {
-                        vErrors = [err7];
+                        vErrors = [err10];
                       } else {
-                        vErrors.push(err7);
+                        vErrors.push(err10);
                       }
                       errors++;
                       validate43.errors = vErrors;
                       return false;
                     }
-                    var valid2 = _errs21 === errors;
-                    if (valid2) {
-                      if (props0 !== true && props1 !== undefined) {
-                        if (props1 === true) {
-                          props0 = true;
+                    var valid11 = _errs44 === errors;
+                    if (valid11) {
+                      if (props1 !== true && props2 !== undefined) {
+                        if (props2 === true) {
+                          props1 = true;
                         } else {
-                          props0 = props0 || {};
-                          Object.assign(props0, props1);
+                          props1 = props1 || {};
+                          Object.assign(props1, props2);
                         }
                       }
-                      const _errs29 = errors;
-                      const _errs30 = errors;
-                      let valid11 = true;
-                      const _errs31 = errors;
+                      const _errs52 = errors;
+                      const _errs53 = errors;
+                      let valid20 = true;
+                      const _errs54 = errors;
                       if (
-                        data3 &&
-                        typeof data3 == "object" &&
-                        !Array.isArray(data3)
+                        data12 &&
+                        typeof data12 == "object" &&
+                        !Array.isArray(data12)
                       ) {
-                        let missing3;
+                        let missing5;
                         if (
-                          data3.transportPolicy === undefined &&
-                          (missing3 = "transportPolicy")
+                          data12.transportPolicy === undefined &&
+                          (missing5 = "transportPolicy")
                         ) {
-                          const err8 = {};
+                          const err11 = {};
                           if (vErrors === null) {
-                            vErrors = [err8];
+                            vErrors = [err11];
                           } else {
-                            vErrors.push(err8);
+                            vErrors.push(err11);
                           }
                           errors++;
                         } else {
-                          if (data3.transportPolicy !== undefined) {
+                          if (data12.transportPolicy !== undefined) {
                             if (
                               "https-preferred-anonymous-public-snapshots-v3" !==
-                              data3.transportPolicy
+                              data12.transportPolicy
                             ) {
-                              const err9 = {};
+                              const err12 = {};
                               if (vErrors === null) {
-                                vErrors = [err9];
+                                vErrors = [err12];
                               } else {
-                                vErrors.push(err9);
+                                vErrors.push(err12);
                               }
                               errors++;
                             }
                           }
                         }
                       }
-                      var _valid2 = _errs31 === errors;
-                      errors = _errs30;
+                      var _valid3 = _errs54 === errors;
+                      errors = _errs53;
                       if (vErrors !== null) {
-                        if (_errs30) {
-                          vErrors.length = _errs30;
+                        if (_errs53) {
+                          vErrors.length = _errs53;
                         } else {
                           vErrors = null;
                         }
                       }
-                      if (_valid2) {
-                        const _errs33 = errors;
+                      if (_valid3) {
+                        const _errs56 = errors;
                         if (
-                          data3 &&
-                          typeof data3 == "object" &&
-                          !Array.isArray(data3)
+                          data12 &&
+                          typeof data12 == "object" &&
+                          !Array.isArray(data12)
                         ) {
-                          if (data3.requestVariant !== undefined) {
-                            let data12 = data3.requestVariant;
-                            const _errs34 = errors;
-                            if (errors === _errs34) {
+                          if (data12.requestVariant !== undefined) {
+                            let data21 = data12.requestVariant;
+                            const _errs57 = errors;
+                            if (errors === _errs57) {
                               if (
-                                data12 &&
-                                typeof data12 == "object" &&
-                                !Array.isArray(data12)
+                                data21 &&
+                                typeof data21 == "object" &&
+                                !Array.isArray(data21)
                               ) {
                                 if (
-                                  data12.selectionPolicyVersion !== undefined
+                                  data21.selectionPolicyVersion !== undefined
                                 ) {
-                                  if (3 !== data12.selectionPolicyVersion) {
+                                  if (3 !== data21.selectionPolicyVersion) {
                                     validate43.errors = [
                                       {
                                         instancePath:
@@ -13553,16 +14040,16 @@ function validate43(
                             }
                           }
                         }
-                        var _valid2 = _errs33 === errors;
-                        valid11 = _valid2;
-                        if (valid11) {
-                          var props2 = {};
-                          props2.requestVariant = true;
-                          props2.transportPolicy = true;
+                        var _valid3 = _errs56 === errors;
+                        valid20 = _valid3;
+                        if (valid20) {
+                          var props3 = {};
+                          props3.requestVariant = true;
+                          props3.transportPolicy = true;
                         }
                       }
-                      if (!valid11) {
-                        const err10 = {
+                      if (!valid20) {
+                        const err13 = {
                           instancePath: instancePath + "/policy",
                           schemaPath: "#/properties/policy/allOf/2/if",
                           keyword: "if",
@@ -13570,87 +14057,88 @@ function validate43(
                           message: 'must match "then" schema',
                         };
                         if (vErrors === null) {
-                          vErrors = [err10];
+                          vErrors = [err13];
                         } else {
-                          vErrors.push(err10);
+                          vErrors.push(err13);
                         }
                         errors++;
                         validate43.errors = vErrors;
                         return false;
                       }
-                      var valid2 = _errs29 === errors;
-                      if (valid2) {
-                        if (props0 !== true && props2 !== undefined) {
-                          if (props2 === true) {
-                            props0 = true;
+                      var valid11 = _errs52 === errors;
+                      if (valid11) {
+                        if (props1 !== true && props3 !== undefined) {
+                          if (props3 === true) {
+                            props1 = true;
                           } else {
-                            props0 = props0 || {};
-                            Object.assign(props0, props2);
+                            props1 = props1 || {};
+                            Object.assign(props1, props3);
                           }
                         }
                       }
                     }
                   }
-                  if (errors === _errs7) {
+                  if (errors === _errs30) {
                     if (
-                      data3 &&
-                      typeof data3 == "object" &&
-                      !Array.isArray(data3)
+                      data12 &&
+                      typeof data12 == "object" &&
+                      !Array.isArray(data12)
                     ) {
-                      let missing4;
+                      let missing6;
                       if (
-                        (data3.validationContractVersion === undefined &&
-                          (missing4 = "validationContractVersion")) ||
-                        (data3.validationProfileId === undefined &&
-                          (missing4 = "validationProfileId")) ||
-                        (data3.parseMode === undefined &&
-                          (missing4 = "parseMode")) ||
-                        (data3.formatSelectionMode === undefined &&
-                          (missing4 = "formatSelectionMode")) ||
-                        (data3.decodingPolicy === undefined &&
-                          (missing4 = "decodingPolicy")) ||
-                        (data3.parserBasePolicy === undefined &&
-                          (missing4 = "parserBasePolicy")) ||
-                        (data3.transportPolicy === undefined &&
-                          (missing4 = "transportPolicy")) ||
-                        (data3.remoteImports === undefined &&
-                          (missing4 = "remoteImports")) ||
-                        (data3.remoteJsonLdContexts === undefined &&
-                          (missing4 = "remoteJsonLdContexts")) ||
-                        (data3.externalXmlResources === undefined &&
-                          (missing4 = "externalXmlResources")) ||
-                        (data3.sourceAssessmentAdmission === undefined &&
-                          (missing4 = "sourceAssessmentAdmission")) ||
-                        (data3.formatInventorySha256 === undefined &&
-                          (missing4 = "formatInventorySha256")) ||
-                        (data3.acceptPreferenceSha256 === undefined &&
-                          (missing4 = "acceptPreferenceSha256")) ||
-                        (data3.requestVariant === undefined &&
-                          (missing4 = "requestVariant")) ||
-                        (data3.owlapiArtifact === undefined &&
-                          (missing4 = "owlapiArtifact")) ||
-                        (data3.limits === undefined && (missing4 = "limits")) ||
-                        (data3.dependencyTranslations === undefined &&
-                          (missing4 = "dependencyTranslations"))
+                        (data12.validationContractVersion === undefined &&
+                          (missing6 = "validationContractVersion")) ||
+                        (data12.validationProfileId === undefined &&
+                          (missing6 = "validationProfileId")) ||
+                        (data12.parseMode === undefined &&
+                          (missing6 = "parseMode")) ||
+                        (data12.formatSelectionMode === undefined &&
+                          (missing6 = "formatSelectionMode")) ||
+                        (data12.decodingPolicy === undefined &&
+                          (missing6 = "decodingPolicy")) ||
+                        (data12.parserBasePolicy === undefined &&
+                          (missing6 = "parserBasePolicy")) ||
+                        (data12.transportPolicy === undefined &&
+                          (missing6 = "transportPolicy")) ||
+                        (data12.remoteImports === undefined &&
+                          (missing6 = "remoteImports")) ||
+                        (data12.remoteJsonLdContexts === undefined &&
+                          (missing6 = "remoteJsonLdContexts")) ||
+                        (data12.externalXmlResources === undefined &&
+                          (missing6 = "externalXmlResources")) ||
+                        (data12.sourceAssessmentAdmission === undefined &&
+                          (missing6 = "sourceAssessmentAdmission")) ||
+                        (data12.formatInventorySha256 === undefined &&
+                          (missing6 = "formatInventorySha256")) ||
+                        (data12.acceptPreferenceSha256 === undefined &&
+                          (missing6 = "acceptPreferenceSha256")) ||
+                        (data12.requestVariant === undefined &&
+                          (missing6 = "requestVariant")) ||
+                        (data12.owlapiArtifact === undefined &&
+                          (missing6 = "owlapiArtifact")) ||
+                        (data12.limits === undefined &&
+                          (missing6 = "limits")) ||
+                        (data12.dependencyTranslations === undefined &&
+                          (missing6 = "dependencyTranslations"))
                       ) {
                         validate43.errors = [
                           {
                             instancePath: instancePath + "/policy",
                             schemaPath: "#/properties/policy/required",
                             keyword: "required",
-                            params: { missingProperty: missing4 },
+                            params: { missingProperty: missing6 },
                             message:
-                              "must have required property '" + missing4 + "'",
+                              "must have required property '" + missing6 + "'",
                           },
                         ];
                         return false;
                       } else {
-                        const _errs37 = errors;
-                        for (const key1 in data3) {
+                        const _errs60 = errors;
+                        for (const key2 in data12) {
                           if (
                             !func1.call(
                               schema140.properties.policy.properties,
-                              key1,
+                              key2,
                             )
                           ) {
                             validate43.errors = [
@@ -13659,7 +14147,7 @@ function validate43(
                                 schemaPath:
                                   "#/properties/policy/additionalProperties",
                                 keyword: "additionalProperties",
-                                params: { additionalProperty: key1 },
+                                params: { additionalProperty: key2 },
                                 message: "must NOT have additional properties",
                               },
                             ];
@@ -13667,10 +14155,10 @@ function validate43(
                             break;
                           }
                         }
-                        if (_errs37 === errors) {
-                          if (data3.validationContractVersion !== undefined) {
-                            const _errs38 = errors;
-                            if (1 !== data3.validationContractVersion) {
+                        if (_errs60 === errors) {
+                          if (data12.validationContractVersion !== undefined) {
+                            const _errs61 = errors;
+                            if (1 !== data12.validationContractVersion) {
                               validate43.errors = [
                                 {
                                   instancePath:
@@ -13685,15 +14173,15 @@ function validate43(
                               ];
                               return false;
                             }
-                            var valid15 = _errs38 === errors;
+                            var valid24 = _errs61 === errors;
                           } else {
-                            var valid15 = true;
+                            var valid24 = true;
                           }
-                          if (valid15) {
-                            if (data3.validationProfileId !== undefined) {
-                              const _errs39 = errors;
+                          if (valid24) {
+                            if (data12.validationProfileId !== undefined) {
+                              const _errs62 = errors;
                               if (
-                                typeof data3.validationProfileId !== "string"
+                                typeof data12.validationProfileId !== "string"
                               ) {
                                 validate43.errors = [
                                   {
@@ -13709,14 +14197,14 @@ function validate43(
                                 ];
                                 return false;
                               }
-                              var valid15 = _errs39 === errors;
+                              var valid24 = _errs62 === errors;
                             } else {
-                              var valid15 = true;
+                              var valid24 = true;
                             }
-                            if (valid15) {
-                              if (data3.parseMode !== undefined) {
-                                const _errs41 = errors;
-                                if (typeof data3.parseMode !== "string") {
+                            if (valid24) {
+                              if (data12.parseMode !== undefined) {
+                                const _errs64 = errors;
+                                if (typeof data12.parseMode !== "string") {
                                   validate43.errors = [
                                     {
                                       instancePath:
@@ -13730,15 +14218,15 @@ function validate43(
                                   ];
                                   return false;
                                 }
-                                var valid15 = _errs41 === errors;
+                                var valid24 = _errs64 === errors;
                               } else {
-                                var valid15 = true;
+                                var valid24 = true;
                               }
-                              if (valid15) {
-                                if (data3.formatSelectionMode !== undefined) {
-                                  const _errs43 = errors;
+                              if (valid24) {
+                                if (data12.formatSelectionMode !== undefined) {
+                                  const _errs66 = errors;
                                   if (
-                                    "automatic" !== data3.formatSelectionMode
+                                    "automatic" !== data12.formatSelectionMode
                                   ) {
                                     validate43.errors = [
                                       {
@@ -13754,15 +14242,15 @@ function validate43(
                                     ];
                                     return false;
                                   }
-                                  var valid15 = _errs43 === errors;
+                                  var valid24 = _errs66 === errors;
                                 } else {
-                                  var valid15 = true;
+                                  var valid24 = true;
                                 }
-                                if (valid15) {
-                                  if (data3.decodingPolicy !== undefined) {
-                                    const _errs44 = errors;
+                                if (valid24) {
+                                  if (data12.decodingPolicy !== undefined) {
+                                    const _errs67 = errors;
                                     if (
-                                      "strict-utf8-v1" !== data3.decodingPolicy
+                                      "strict-utf8-v1" !== data12.decodingPolicy
                                     ) {
                                       validate43.errors = [
                                         {
@@ -13780,16 +14268,16 @@ function validate43(
                                       ];
                                       return false;
                                     }
-                                    var valid15 = _errs44 === errors;
+                                    var valid24 = _errs67 === errors;
                                   } else {
-                                    var valid15 = true;
+                                    var valid24 = true;
                                   }
-                                  if (valid15) {
-                                    if (data3.parserBasePolicy !== undefined) {
-                                      const _errs45 = errors;
+                                  if (valid24) {
+                                    if (data12.parserBasePolicy !== undefined) {
+                                      const _errs68 = errors;
                                       if (
                                         "effective-origin-response-v1" !==
-                                        data3.parserBasePolicy
+                                        data12.parserBasePolicy
                                       ) {
                                         validate43.errors = [
                                           {
@@ -13809,20 +14297,22 @@ function validate43(
                                         ];
                                         return false;
                                       }
-                                      var valid15 = _errs45 === errors;
+                                      var valid24 = _errs68 === errors;
                                     } else {
-                                      var valid15 = true;
+                                      var valid24 = true;
                                     }
-                                    if (valid15) {
-                                      if (data3.transportPolicy !== undefined) {
-                                        let data20 = data3.transportPolicy;
-                                        const _errs46 = errors;
+                                    if (valid24) {
+                                      if (
+                                        data12.transportPolicy !== undefined
+                                      ) {
+                                        let data29 = data12.transportPolicy;
+                                        const _errs69 = errors;
                                         if (!(
-                                          data20 ===
+                                          data29 ===
                                             "https-preferred-original-http-fallback-v1" ||
-                                          data20 ===
+                                          data29 ===
                                             "https-preferred-anonymous-public-snapshots-v2" ||
-                                          data20 ===
+                                          data29 ===
                                             "https-preferred-anonymous-public-snapshots-v3"
                                         )) {
                                           validate43.errors = [
@@ -13845,14 +14335,16 @@ function validate43(
                                           ];
                                           return false;
                                         }
-                                        var valid15 = _errs46 === errors;
+                                        var valid24 = _errs69 === errors;
                                       } else {
-                                        var valid15 = true;
+                                        var valid24 = true;
                                       }
-                                      if (valid15) {
-                                        if (data3.remoteImports !== undefined) {
-                                          const _errs47 = errors;
-                                          if (false !== data3.remoteImports) {
+                                      if (valid24) {
+                                        if (
+                                          data12.remoteImports !== undefined
+                                        ) {
+                                          const _errs70 = errors;
+                                          if (false !== data12.remoteImports) {
                                             validate43.errors = [
                                               {
                                                 instancePath:
@@ -13868,19 +14360,19 @@ function validate43(
                                             ];
                                             return false;
                                           }
-                                          var valid15 = _errs47 === errors;
+                                          var valid24 = _errs70 === errors;
                                         } else {
-                                          var valid15 = true;
+                                          var valid24 = true;
                                         }
-                                        if (valid15) {
+                                        if (valid24) {
                                           if (
-                                            data3.remoteJsonLdContexts !==
+                                            data12.remoteJsonLdContexts !==
                                             undefined
                                           ) {
-                                            const _errs48 = errors;
+                                            const _errs71 = errors;
                                             if (
                                               false !==
-                                              data3.remoteJsonLdContexts
+                                              data12.remoteJsonLdContexts
                                             ) {
                                               validate43.errors = [
                                                 {
@@ -13899,19 +14391,19 @@ function validate43(
                                               ];
                                               return false;
                                             }
-                                            var valid15 = _errs48 === errors;
+                                            var valid24 = _errs71 === errors;
                                           } else {
-                                            var valid15 = true;
+                                            var valid24 = true;
                                           }
-                                          if (valid15) {
+                                          if (valid24) {
                                             if (
-                                              data3.externalXmlResources !==
+                                              data12.externalXmlResources !==
                                               undefined
                                             ) {
-                                              const _errs49 = errors;
+                                              const _errs72 = errors;
                                               if (
                                                 false !==
-                                                data3.externalXmlResources
+                                                data12.externalXmlResources
                                               ) {
                                                 validate43.errors = [
                                                   {
@@ -13930,19 +14422,19 @@ function validate43(
                                                 ];
                                                 return false;
                                               }
-                                              var valid15 = _errs49 === errors;
+                                              var valid24 = _errs72 === errors;
                                             } else {
-                                              var valid15 = true;
+                                              var valid24 = true;
                                             }
-                                            if (valid15) {
+                                            if (valid24) {
                                               if (
-                                                data3.sourceAssessmentAdmission !==
+                                                data12.sourceAssessmentAdmission !==
                                                 undefined
                                               ) {
-                                                const _errs50 = errors;
+                                                const _errs73 = errors;
                                                 if (
                                                   "report-only" !==
-                                                  data3.sourceAssessmentAdmission
+                                                  data12.sourceAssessmentAdmission
                                                 ) {
                                                   validate43.errors = [
                                                     {
@@ -13962,26 +14454,26 @@ function validate43(
                                                   ];
                                                   return false;
                                                 }
-                                                var valid15 =
-                                                  _errs50 === errors;
+                                                var valid24 =
+                                                  _errs73 === errors;
                                               } else {
-                                                var valid15 = true;
+                                                var valid24 = true;
                                               }
-                                              if (valid15) {
+                                              if (valid24) {
                                                 if (
-                                                  data3.formatInventorySha256 !==
+                                                  data12.formatInventorySha256 !==
                                                   undefined
                                                 ) {
-                                                  let data25 =
-                                                    data3.formatInventorySha256;
-                                                  const _errs51 = errors;
-                                                  const _errs52 = errors;
-                                                  if (errors === _errs52) {
+                                                  let data34 =
+                                                    data12.formatInventorySha256;
+                                                  const _errs74 = errors;
+                                                  const _errs75 = errors;
+                                                  if (errors === _errs75) {
                                                     if (
-                                                      typeof data25 === "string"
+                                                      typeof data34 === "string"
                                                     ) {
                                                       if (
-                                                        !pattern37.test(data25)
+                                                        !pattern37.test(data34)
                                                       ) {
                                                         validate43.errors = [
                                                           {
@@ -14022,28 +14514,28 @@ function validate43(
                                                       return false;
                                                     }
                                                   }
-                                                  var valid15 =
-                                                    _errs51 === errors;
+                                                  var valid24 =
+                                                    _errs74 === errors;
                                                 } else {
-                                                  var valid15 = true;
+                                                  var valid24 = true;
                                                 }
-                                                if (valid15) {
+                                                if (valid24) {
                                                   if (
-                                                    data3.acceptPreferenceSha256 !==
+                                                    data12.acceptPreferenceSha256 !==
                                                     undefined
                                                   ) {
-                                                    let data26 =
-                                                      data3.acceptPreferenceSha256;
-                                                    const _errs54 = errors;
-                                                    const _errs55 = errors;
-                                                    if (errors === _errs55) {
+                                                    let data35 =
+                                                      data12.acceptPreferenceSha256;
+                                                    const _errs77 = errors;
+                                                    const _errs78 = errors;
+                                                    if (errors === _errs78) {
                                                       if (
-                                                        typeof data26 ===
+                                                        typeof data35 ===
                                                         "string"
                                                       ) {
                                                         if (
                                                           !pattern37.test(
-                                                            data26,
+                                                            data35,
                                                           )
                                                         ) {
                                                           validate43.errors = [
@@ -14086,25 +14578,25 @@ function validate43(
                                                         return false;
                                                       }
                                                     }
-                                                    var valid15 =
-                                                      _errs54 === errors;
+                                                    var valid24 =
+                                                      _errs77 === errors;
                                                   } else {
-                                                    var valid15 = true;
+                                                    var valid24 = true;
                                                   }
-                                                  if (valid15) {
+                                                  if (valid24) {
                                                     if (
-                                                      data3.requestVariant !==
+                                                      data12.requestVariant !==
                                                       undefined
                                                     ) {
-                                                      const _errs57 = errors;
+                                                      const _errs80 = errors;
                                                       if (
-                                                        !validate44(
-                                                          data3.requestVariant,
+                                                        !validate46(
+                                                          data12.requestVariant,
                                                           {
                                                             instancePath:
                                                               instancePath +
                                                               "/policy/requestVariant",
-                                                            parentData: data3,
+                                                            parentData: data12,
                                                             parentDataProperty:
                                                               "requestVariant",
                                                             rootData,
@@ -14114,165 +14606,166 @@ function validate43(
                                                       ) {
                                                         vErrors =
                                                           vErrors === null
-                                                            ? validate44.errors
+                                                            ? validate46.errors
                                                             : vErrors.concat(
-                                                                validate44.errors,
+                                                                validate46.errors,
                                                               );
                                                         errors = vErrors.length;
                                                       }
-                                                      var valid15 =
-                                                        _errs57 === errors;
+                                                      var valid24 =
+                                                        _errs80 === errors;
                                                     } else {
-                                                      var valid15 = true;
+                                                      var valid24 = true;
                                                     }
-                                                    if (valid15) {
+                                                    if (valid24) {
                                                       if (
-                                                        data3.owlapiArtifact !==
+                                                        data12.owlapiArtifact !==
                                                         undefined
                                                       ) {
-                                                        const _errs58 = errors;
-                                                        if (
-                                                          !validate46(
-                                                            data3.owlapiArtifact,
+                                                        let data37 =
+                                                          data12.owlapiArtifact;
+                                                        const _errs81 = errors;
+                                                        if (!(
+                                                          data37 &&
+                                                          typeof data37 ==
+                                                            "object" &&
+                                                          !Array.isArray(data37)
+                                                        )) {
+                                                          validate43.errors = [
                                                             {
                                                               instancePath:
                                                                 instancePath +
                                                                 "/policy/owlapiArtifact",
-                                                              parentData: data3,
-                                                              parentDataProperty:
-                                                                "owlapiArtifact",
-                                                              rootData,
-                                                              dynamicAnchors,
+                                                              schemaPath:
+                                                                "#/properties/policy/properties/owlapiArtifact/type",
+                                                              keyword: "type",
+                                                              params: {
+                                                                type: "object",
+                                                              },
+                                                              message:
+                                                                "must be object",
                                                             },
-                                                          )
-                                                        ) {
-                                                          vErrors =
-                                                            vErrors === null
-                                                              ? validate46.errors
-                                                              : vErrors.concat(
-                                                                  validate46.errors,
-                                                                );
-                                                          errors =
-                                                            vErrors.length;
+                                                          ];
+                                                          return false;
                                                         }
-                                                        var valid15 =
-                                                          _errs58 === errors;
+                                                        var valid24 =
+                                                          _errs81 === errors;
                                                       } else {
-                                                        var valid15 = true;
+                                                        var valid24 = true;
                                                       }
-                                                      if (valid15) {
+                                                      if (valid24) {
                                                         if (
-                                                          data3.limits !==
+                                                          data12.limits !==
                                                           undefined
                                                         ) {
-                                                          let data29 =
-                                                            data3.limits;
-                                                          const _errs59 =
+                                                          let data38 =
+                                                            data12.limits;
+                                                          const _errs83 =
                                                             errors;
                                                           if (
-                                                            errors === _errs59
+                                                            errors === _errs83
                                                           ) {
                                                             if (
-                                                              data29 &&
-                                                              typeof data29 ==
+                                                              data38 &&
+                                                              typeof data38 ==
                                                                 "object" &&
                                                               !Array.isArray(
-                                                                data29,
+                                                                data38,
                                                               )
                                                             ) {
-                                                              let missing5;
+                                                              let missing7;
                                                               if (
-                                                                (data29.encodedBytes ===
+                                                                (data38.encodedBytes ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "encodedBytes")) ||
-                                                                (data29.decodedBytes ===
+                                                                (data38.decodedBytes ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "decodedBytes")) ||
-                                                                (data29.expandedXmlBytes ===
+                                                                (data38.expandedXmlBytes ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "expandedXmlBytes")) ||
-                                                                (data29.decompressionRatio ===
+                                                                (data38.decompressionRatio ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "decompressionRatio")) ||
-                                                                (data29.redirects ===
+                                                                (data38.redirects ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "redirects")) ||
-                                                                (data29.dnsMs ===
+                                                                (data38.dnsMs ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "dnsMs")) ||
-                                                                (data29.connectTlsMs ===
+                                                                (data38.connectTlsMs ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "connectTlsMs")) ||
-                                                                (data29.headersMs ===
+                                                                (data38.headersMs ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "headersMs")) ||
-                                                                (data29.retrievalMs ===
+                                                                (data38.retrievalMs ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "retrievalMs")) ||
-                                                                (data29.parseMs ===
+                                                                (data38.parseMs ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "parseMs")) ||
-                                                                (data29.workerMs ===
+                                                                (data38.workerMs ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "workerMs")) ||
-                                                                (data29.workerMemoryMiB ===
+                                                                (data38.workerMemoryMiB ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "workerMemoryMiB")) ||
-                                                                (data29.tokenCount ===
+                                                                (data38.tokenCount ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "tokenCount")) ||
-                                                                (data29.tokenBytes ===
+                                                                (data38.tokenBytes ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "tokenBytes")) ||
-                                                                (data29.axiomCount ===
+                                                                (data38.axiomCount ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "axiomCount")) ||
-                                                                (data29.blankNodeCount ===
+                                                                (data38.blankNodeCount ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "blankNodeCount")) ||
-                                                                (data29.rdfQuadCount ===
+                                                                (data38.rdfQuadCount ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "rdfQuadCount")) ||
-                                                                (data29.rdfListLength ===
+                                                                (data38.rdfListLength ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "rdfListLength")) ||
-                                                                (data29.parserDepth ===
+                                                                (data38.parserDepth ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "parserDepth")) ||
-                                                                (data29.entityDeclarations ===
+                                                                (data38.entityDeclarations ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "entityDeclarations")) ||
-                                                                (data29.entityExpansionDepth ===
+                                                                (data38.entityExpansionDepth ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "entityExpansionDepth")) ||
-                                                                (data29.entityReplacementBytes ===
+                                                                (data38.entityReplacementBytes ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "entityReplacementBytes")) ||
-                                                                (data29.importFetchCount ===
+                                                                (data38.importFetchCount ===
                                                                   undefined &&
-                                                                  (missing5 =
+                                                                  (missing7 =
                                                                     "importFetchCount"))
                                                               ) {
                                                                 validate43.errors =
@@ -14287,19 +14780,19 @@ function validate43(
                                                                         "required",
                                                                       params: {
                                                                         missingProperty:
-                                                                          missing5,
+                                                                          missing7,
                                                                       },
                                                                       message:
                                                                         "must have required property '" +
-                                                                        missing5 +
+                                                                        missing7 +
                                                                         "'",
                                                                     },
                                                                   ];
                                                                 return false;
                                                               } else {
-                                                                const _errs61 =
+                                                                const _errs85 =
                                                                   errors;
-                                                                for (const key2 in data29) {
+                                                                for (const key3 in data38) {
                                                                   if (
                                                                     !func1.call(
                                                                       schema140
@@ -14308,7 +14801,7 @@ function validate43(
                                                                         .properties
                                                                         .limits
                                                                         .properties,
-                                                                      key2,
+                                                                      key3,
                                                                     )
                                                                   ) {
                                                                     validate43.errors =
@@ -14324,7 +14817,7 @@ function validate43(
                                                                           params:
                                                                             {
                                                                               additionalProperty:
-                                                                                key2,
+                                                                                key3,
                                                                             },
                                                                           message:
                                                                             "must NOT have additional properties",
@@ -14335,29 +14828,29 @@ function validate43(
                                                                   }
                                                                 }
                                                                 if (
-                                                                  _errs61 ===
+                                                                  _errs85 ===
                                                                   errors
                                                                 ) {
                                                                   if (
-                                                                    data29.encodedBytes !==
+                                                                    data38.encodedBytes !==
                                                                     undefined
                                                                   ) {
-                                                                    let data30 =
-                                                                      data29.encodedBytes;
-                                                                    const _errs62 =
+                                                                    let data39 =
+                                                                      data38.encodedBytes;
+                                                                    const _errs86 =
                                                                       errors;
                                                                     if (!(
-                                                                      typeof data30 ==
+                                                                      typeof data39 ==
                                                                         "number" &&
                                                                       !(
-                                                                        data30 %
+                                                                        data39 %
                                                                         1
                                                                       ) &&
                                                                       !isNaN(
-                                                                        data30,
+                                                                        data39,
                                                                       ) &&
                                                                       isFinite(
-                                                                        data30,
+                                                                        data39,
                                                                       )
                                                                     )) {
                                                                       validate43.errors =
@@ -14382,20 +14875,20 @@ function validate43(
                                                                     }
                                                                     if (
                                                                       errors ===
-                                                                      _errs62
+                                                                      _errs86
                                                                     ) {
                                                                       if (
-                                                                        typeof data30 ==
+                                                                        typeof data39 ==
                                                                           "number" &&
                                                                         isFinite(
-                                                                          data30,
+                                                                          data39,
                                                                         )
                                                                       ) {
                                                                         if (
-                                                                          data30 >
+                                                                          data39 >
                                                                             33554432 ||
                                                                           isNaN(
-                                                                            data30,
+                                                                            data39,
                                                                           )
                                                                         ) {
                                                                           validate43.errors =
@@ -14421,10 +14914,10 @@ function validate43(
                                                                           return false;
                                                                         } else {
                                                                           if (
-                                                                            data30 <
+                                                                            data39 <
                                                                               1 ||
                                                                             isNaN(
-                                                                              data30,
+                                                                              data39,
                                                                             )
                                                                           ) {
                                                                             validate43.errors =
@@ -14452,33 +14945,33 @@ function validate43(
                                                                         }
                                                                       }
                                                                     }
-                                                                    var valid18 =
-                                                                      _errs62 ===
+                                                                    var valid27 =
+                                                                      _errs86 ===
                                                                       errors;
                                                                   } else {
-                                                                    var valid18 = true;
+                                                                    var valid27 = true;
                                                                   }
-                                                                  if (valid18) {
+                                                                  if (valid27) {
                                                                     if (
-                                                                      data29.decodedBytes !==
+                                                                      data38.decodedBytes !==
                                                                       undefined
                                                                     ) {
-                                                                      let data31 =
-                                                                        data29.decodedBytes;
-                                                                      const _errs64 =
+                                                                      let data40 =
+                                                                        data38.decodedBytes;
+                                                                      const _errs88 =
                                                                         errors;
                                                                       if (!(
-                                                                        typeof data31 ==
+                                                                        typeof data40 ==
                                                                           "number" &&
                                                                         !(
-                                                                          data31 %
+                                                                          data40 %
                                                                           1
                                                                         ) &&
                                                                         !isNaN(
-                                                                          data31,
+                                                                          data40,
                                                                         ) &&
                                                                         isFinite(
-                                                                          data31,
+                                                                          data40,
                                                                         )
                                                                       )) {
                                                                         validate43.errors =
@@ -14503,20 +14996,20 @@ function validate43(
                                                                       }
                                                                       if (
                                                                         errors ===
-                                                                        _errs64
+                                                                        _errs88
                                                                       ) {
                                                                         if (
-                                                                          typeof data31 ==
+                                                                          typeof data40 ==
                                                                             "number" &&
                                                                           isFinite(
-                                                                            data31,
+                                                                            data40,
                                                                           )
                                                                         ) {
                                                                           if (
-                                                                            data31 >
+                                                                            data40 >
                                                                               33554432 ||
                                                                             isNaN(
-                                                                              data31,
+                                                                              data40,
                                                                             )
                                                                           ) {
                                                                             validate43.errors =
@@ -14542,10 +15035,10 @@ function validate43(
                                                                             return false;
                                                                           } else {
                                                                             if (
-                                                                              data31 <
+                                                                              data40 <
                                                                                 1 ||
                                                                               isNaN(
-                                                                                data31,
+                                                                                data40,
                                                                               )
                                                                             ) {
                                                                               validate43.errors =
@@ -14573,35 +15066,35 @@ function validate43(
                                                                           }
                                                                         }
                                                                       }
-                                                                      var valid18 =
-                                                                        _errs64 ===
+                                                                      var valid27 =
+                                                                        _errs88 ===
                                                                         errors;
                                                                     } else {
-                                                                      var valid18 = true;
+                                                                      var valid27 = true;
                                                                     }
                                                                     if (
-                                                                      valid18
+                                                                      valid27
                                                                     ) {
                                                                       if (
-                                                                        data29.expandedXmlBytes !==
+                                                                        data38.expandedXmlBytes !==
                                                                         undefined
                                                                       ) {
-                                                                        let data32 =
-                                                                          data29.expandedXmlBytes;
-                                                                        const _errs66 =
+                                                                        let data41 =
+                                                                          data38.expandedXmlBytes;
+                                                                        const _errs90 =
                                                                           errors;
                                                                         if (!(
-                                                                          typeof data32 ==
+                                                                          typeof data41 ==
                                                                             "number" &&
                                                                           !(
-                                                                            data32 %
+                                                                            data41 %
                                                                             1
                                                                           ) &&
                                                                           !isNaN(
-                                                                            data32,
+                                                                            data41,
                                                                           ) &&
                                                                           isFinite(
-                                                                            data32,
+                                                                            data41,
                                                                           )
                                                                         )) {
                                                                           validate43.errors =
@@ -14626,20 +15119,20 @@ function validate43(
                                                                         }
                                                                         if (
                                                                           errors ===
-                                                                          _errs66
+                                                                          _errs90
                                                                         ) {
                                                                           if (
-                                                                            typeof data32 ==
+                                                                            typeof data41 ==
                                                                               "number" &&
                                                                             isFinite(
-                                                                              data32,
+                                                                              data41,
                                                                             )
                                                                           ) {
                                                                             if (
-                                                                              data32 >
+                                                                              data41 >
                                                                                 33554432 ||
                                                                               isNaN(
-                                                                                data32,
+                                                                                data41,
                                                                               )
                                                                             ) {
                                                                               validate43.errors =
@@ -14665,10 +15158,10 @@ function validate43(
                                                                               return false;
                                                                             } else {
                                                                               if (
-                                                                                data32 <
+                                                                                data41 <
                                                                                   1 ||
                                                                                 isNaN(
-                                                                                  data32,
+                                                                                  data41,
                                                                                 )
                                                                               ) {
                                                                                 validate43.errors =
@@ -14696,35 +15189,35 @@ function validate43(
                                                                             }
                                                                           }
                                                                         }
-                                                                        var valid18 =
-                                                                          _errs66 ===
+                                                                        var valid27 =
+                                                                          _errs90 ===
                                                                           errors;
                                                                       } else {
-                                                                        var valid18 = true;
+                                                                        var valid27 = true;
                                                                       }
                                                                       if (
-                                                                        valid18
+                                                                        valid27
                                                                       ) {
                                                                         if (
-                                                                          data29.decompressionRatio !==
+                                                                          data38.decompressionRatio !==
                                                                           undefined
                                                                         ) {
-                                                                          let data33 =
-                                                                            data29.decompressionRatio;
-                                                                          const _errs68 =
+                                                                          let data42 =
+                                                                            data38.decompressionRatio;
+                                                                          const _errs92 =
                                                                             errors;
                                                                           if (!(
-                                                                            typeof data33 ==
+                                                                            typeof data42 ==
                                                                               "number" &&
                                                                             !(
-                                                                              data33 %
+                                                                              data42 %
                                                                               1
                                                                             ) &&
                                                                             !isNaN(
-                                                                              data33,
+                                                                              data42,
                                                                             ) &&
                                                                             isFinite(
-                                                                              data33,
+                                                                              data42,
                                                                             )
                                                                           )) {
                                                                             validate43.errors =
@@ -14749,20 +15242,20 @@ function validate43(
                                                                           }
                                                                           if (
                                                                             errors ===
-                                                                            _errs68
+                                                                            _errs92
                                                                           ) {
                                                                             if (
-                                                                              typeof data33 ==
+                                                                              typeof data42 ==
                                                                                 "number" &&
                                                                               isFinite(
-                                                                                data33,
+                                                                                data42,
                                                                               )
                                                                             ) {
                                                                               if (
-                                                                                data33 >
+                                                                                data42 >
                                                                                   100 ||
                                                                                 isNaN(
-                                                                                  data33,
+                                                                                  data42,
                                                                                 )
                                                                               ) {
                                                                                 validate43.errors =
@@ -14788,10 +15281,10 @@ function validate43(
                                                                                 return false;
                                                                               } else {
                                                                                 if (
-                                                                                  data33 <
+                                                                                  data42 <
                                                                                     1 ||
                                                                                   isNaN(
-                                                                                    data33,
+                                                                                    data42,
                                                                                   )
                                                                                 ) {
                                                                                   validate43.errors =
@@ -14819,35 +15312,35 @@ function validate43(
                                                                               }
                                                                             }
                                                                           }
-                                                                          var valid18 =
-                                                                            _errs68 ===
+                                                                          var valid27 =
+                                                                            _errs92 ===
                                                                             errors;
                                                                         } else {
-                                                                          var valid18 = true;
+                                                                          var valid27 = true;
                                                                         }
                                                                         if (
-                                                                          valid18
+                                                                          valid27
                                                                         ) {
                                                                           if (
-                                                                            data29.redirects !==
+                                                                            data38.redirects !==
                                                                             undefined
                                                                           ) {
-                                                                            let data34 =
-                                                                              data29.redirects;
-                                                                            const _errs70 =
+                                                                            let data43 =
+                                                                              data38.redirects;
+                                                                            const _errs94 =
                                                                               errors;
                                                                             if (!(
-                                                                              typeof data34 ==
+                                                                              typeof data43 ==
                                                                                 "number" &&
                                                                               !(
-                                                                                data34 %
+                                                                                data43 %
                                                                                 1
                                                                               ) &&
                                                                               !isNaN(
-                                                                                data34,
+                                                                                data43,
                                                                               ) &&
                                                                               isFinite(
-                                                                                data34,
+                                                                                data43,
                                                                               )
                                                                             )) {
                                                                               validate43.errors =
@@ -14872,20 +15365,20 @@ function validate43(
                                                                             }
                                                                             if (
                                                                               errors ===
-                                                                              _errs70
+                                                                              _errs94
                                                                             ) {
                                                                               if (
-                                                                                typeof data34 ==
+                                                                                typeof data43 ==
                                                                                   "number" &&
                                                                                 isFinite(
-                                                                                  data34,
+                                                                                  data43,
                                                                                 )
                                                                               ) {
                                                                                 if (
-                                                                                  data34 >
+                                                                                  data43 >
                                                                                     3 ||
                                                                                   isNaN(
-                                                                                    data34,
+                                                                                    data43,
                                                                                   )
                                                                                 ) {
                                                                                   validate43.errors =
@@ -14911,10 +15404,10 @@ function validate43(
                                                                                   return false;
                                                                                 } else {
                                                                                   if (
-                                                                                    data34 <
+                                                                                    data43 <
                                                                                       0 ||
                                                                                     isNaN(
-                                                                                      data34,
+                                                                                      data43,
                                                                                     )
                                                                                   ) {
                                                                                     validate43.errors =
@@ -14942,35 +15435,35 @@ function validate43(
                                                                                 }
                                                                               }
                                                                             }
-                                                                            var valid18 =
-                                                                              _errs70 ===
+                                                                            var valid27 =
+                                                                              _errs94 ===
                                                                               errors;
                                                                           } else {
-                                                                            var valid18 = true;
+                                                                            var valid27 = true;
                                                                           }
                                                                           if (
-                                                                            valid18
+                                                                            valid27
                                                                           ) {
                                                                             if (
-                                                                              data29.dnsMs !==
+                                                                              data38.dnsMs !==
                                                                               undefined
                                                                             ) {
-                                                                              let data35 =
-                                                                                data29.dnsMs;
-                                                                              const _errs72 =
+                                                                              let data44 =
+                                                                                data38.dnsMs;
+                                                                              const _errs96 =
                                                                                 errors;
                                                                               if (!(
-                                                                                typeof data35 ==
+                                                                                typeof data44 ==
                                                                                   "number" &&
                                                                                 !(
-                                                                                  data35 %
+                                                                                  data44 %
                                                                                   1
                                                                                 ) &&
                                                                                 !isNaN(
-                                                                                  data35,
+                                                                                  data44,
                                                                                 ) &&
                                                                                 isFinite(
-                                                                                  data35,
+                                                                                  data44,
                                                                                 )
                                                                               )) {
                                                                                 validate43.errors =
@@ -14995,20 +15488,20 @@ function validate43(
                                                                               }
                                                                               if (
                                                                                 errors ===
-                                                                                _errs72
+                                                                                _errs96
                                                                               ) {
                                                                                 if (
-                                                                                  typeof data35 ==
+                                                                                  typeof data44 ==
                                                                                     "number" &&
                                                                                   isFinite(
-                                                                                    data35,
+                                                                                    data44,
                                                                                   )
                                                                                 ) {
                                                                                   if (
-                                                                                    data35 >
+                                                                                    data44 >
                                                                                       3000 ||
                                                                                     isNaN(
-                                                                                      data35,
+                                                                                      data44,
                                                                                     )
                                                                                   ) {
                                                                                     validate43.errors =
@@ -15034,10 +15527,10 @@ function validate43(
                                                                                     return false;
                                                                                   } else {
                                                                                     if (
-                                                                                      data35 <
+                                                                                      data44 <
                                                                                         1 ||
                                                                                       isNaN(
-                                                                                        data35,
+                                                                                        data44,
                                                                                       )
                                                                                     ) {
                                                                                       validate43.errors =
@@ -15065,35 +15558,35 @@ function validate43(
                                                                                   }
                                                                                 }
                                                                               }
-                                                                              var valid18 =
-                                                                                _errs72 ===
+                                                                              var valid27 =
+                                                                                _errs96 ===
                                                                                 errors;
                                                                             } else {
-                                                                              var valid18 = true;
+                                                                              var valid27 = true;
                                                                             }
                                                                             if (
-                                                                              valid18
+                                                                              valid27
                                                                             ) {
                                                                               if (
-                                                                                data29.connectTlsMs !==
+                                                                                data38.connectTlsMs !==
                                                                                 undefined
                                                                               ) {
-                                                                                let data36 =
-                                                                                  data29.connectTlsMs;
-                                                                                const _errs74 =
+                                                                                let data45 =
+                                                                                  data38.connectTlsMs;
+                                                                                const _errs98 =
                                                                                   errors;
                                                                                 if (!(
-                                                                                  typeof data36 ==
+                                                                                  typeof data45 ==
                                                                                     "number" &&
                                                                                   !(
-                                                                                    data36 %
+                                                                                    data45 %
                                                                                     1
                                                                                   ) &&
                                                                                   !isNaN(
-                                                                                    data36,
+                                                                                    data45,
                                                                                   ) &&
                                                                                   isFinite(
-                                                                                    data36,
+                                                                                    data45,
                                                                                   )
                                                                                 )) {
                                                                                   validate43.errors =
@@ -15118,20 +15611,20 @@ function validate43(
                                                                                 }
                                                                                 if (
                                                                                   errors ===
-                                                                                  _errs74
+                                                                                  _errs98
                                                                                 ) {
                                                                                   if (
-                                                                                    typeof data36 ==
+                                                                                    typeof data45 ==
                                                                                       "number" &&
                                                                                     isFinite(
-                                                                                      data36,
+                                                                                      data45,
                                                                                     )
                                                                                   ) {
                                                                                     if (
-                                                                                      data36 >
+                                                                                      data45 >
                                                                                         5000 ||
                                                                                       isNaN(
-                                                                                        data36,
+                                                                                        data45,
                                                                                       )
                                                                                     ) {
                                                                                       validate43.errors =
@@ -15157,10 +15650,10 @@ function validate43(
                                                                                       return false;
                                                                                     } else {
                                                                                       if (
-                                                                                        data36 <
+                                                                                        data45 <
                                                                                           1 ||
                                                                                         isNaN(
-                                                                                          data36,
+                                                                                          data45,
                                                                                         )
                                                                                       ) {
                                                                                         validate43.errors =
@@ -15188,35 +15681,35 @@ function validate43(
                                                                                     }
                                                                                   }
                                                                                 }
-                                                                                var valid18 =
-                                                                                  _errs74 ===
+                                                                                var valid27 =
+                                                                                  _errs98 ===
                                                                                   errors;
                                                                               } else {
-                                                                                var valid18 = true;
+                                                                                var valid27 = true;
                                                                               }
                                                                               if (
-                                                                                valid18
+                                                                                valid27
                                                                               ) {
                                                                                 if (
-                                                                                  data29.headersMs !==
+                                                                                  data38.headersMs !==
                                                                                   undefined
                                                                                 ) {
-                                                                                  let data37 =
-                                                                                    data29.headersMs;
-                                                                                  const _errs76 =
+                                                                                  let data46 =
+                                                                                    data38.headersMs;
+                                                                                  const _errs100 =
                                                                                     errors;
                                                                                   if (!(
-                                                                                    typeof data37 ==
+                                                                                    typeof data46 ==
                                                                                       "number" &&
                                                                                     !(
-                                                                                      data37 %
+                                                                                      data46 %
                                                                                       1
                                                                                     ) &&
                                                                                     !isNaN(
-                                                                                      data37,
+                                                                                      data46,
                                                                                     ) &&
                                                                                     isFinite(
-                                                                                      data37,
+                                                                                      data46,
                                                                                     )
                                                                                   )) {
                                                                                     validate43.errors =
@@ -15241,20 +15734,20 @@ function validate43(
                                                                                   }
                                                                                   if (
                                                                                     errors ===
-                                                                                    _errs76
+                                                                                    _errs100
                                                                                   ) {
                                                                                     if (
-                                                                                      typeof data37 ==
+                                                                                      typeof data46 ==
                                                                                         "number" &&
                                                                                       isFinite(
-                                                                                        data37,
+                                                                                        data46,
                                                                                       )
                                                                                     ) {
                                                                                       if (
-                                                                                        data37 >
+                                                                                        data46 >
                                                                                           10000 ||
                                                                                         isNaN(
-                                                                                          data37,
+                                                                                          data46,
                                                                                         )
                                                                                       ) {
                                                                                         validate43.errors =
@@ -15280,10 +15773,10 @@ function validate43(
                                                                                         return false;
                                                                                       } else {
                                                                                         if (
-                                                                                          data37 <
+                                                                                          data46 <
                                                                                             1 ||
                                                                                           isNaN(
-                                                                                            data37,
+                                                                                            data46,
                                                                                           )
                                                                                         ) {
                                                                                           validate43.errors =
@@ -15311,35 +15804,35 @@ function validate43(
                                                                                       }
                                                                                     }
                                                                                   }
-                                                                                  var valid18 =
-                                                                                    _errs76 ===
+                                                                                  var valid27 =
+                                                                                    _errs100 ===
                                                                                     errors;
                                                                                 } else {
-                                                                                  var valid18 = true;
+                                                                                  var valid27 = true;
                                                                                 }
                                                                                 if (
-                                                                                  valid18
+                                                                                  valid27
                                                                                 ) {
                                                                                   if (
-                                                                                    data29.retrievalMs !==
+                                                                                    data38.retrievalMs !==
                                                                                     undefined
                                                                                   ) {
-                                                                                    let data38 =
-                                                                                      data29.retrievalMs;
-                                                                                    const _errs78 =
+                                                                                    let data47 =
+                                                                                      data38.retrievalMs;
+                                                                                    const _errs102 =
                                                                                       errors;
                                                                                     if (!(
-                                                                                      typeof data38 ==
+                                                                                      typeof data47 ==
                                                                                         "number" &&
                                                                                       !(
-                                                                                        data38 %
+                                                                                        data47 %
                                                                                         1
                                                                                       ) &&
                                                                                       !isNaN(
-                                                                                        data38,
+                                                                                        data47,
                                                                                       ) &&
                                                                                       isFinite(
-                                                                                        data38,
+                                                                                        data47,
                                                                                       )
                                                                                     )) {
                                                                                       validate43.errors =
@@ -15364,20 +15857,20 @@ function validate43(
                                                                                     }
                                                                                     if (
                                                                                       errors ===
-                                                                                      _errs78
+                                                                                      _errs102
                                                                                     ) {
                                                                                       if (
-                                                                                        typeof data38 ==
+                                                                                        typeof data47 ==
                                                                                           "number" &&
                                                                                         isFinite(
-                                                                                          data38,
+                                                                                          data47,
                                                                                         )
                                                                                       ) {
                                                                                         if (
-                                                                                          data38 >
+                                                                                          data47 >
                                                                                             30000 ||
                                                                                           isNaN(
-                                                                                            data38,
+                                                                                            data47,
                                                                                           )
                                                                                         ) {
                                                                                           validate43.errors =
@@ -15403,10 +15896,10 @@ function validate43(
                                                                                           return false;
                                                                                         } else {
                                                                                           if (
-                                                                                            data38 <
+                                                                                            data47 <
                                                                                               1 ||
                                                                                             isNaN(
-                                                                                              data38,
+                                                                                              data47,
                                                                                             )
                                                                                           ) {
                                                                                             validate43.errors =
@@ -15434,35 +15927,35 @@ function validate43(
                                                                                         }
                                                                                       }
                                                                                     }
-                                                                                    var valid18 =
-                                                                                      _errs78 ===
+                                                                                    var valid27 =
+                                                                                      _errs102 ===
                                                                                       errors;
                                                                                   } else {
-                                                                                    var valid18 = true;
+                                                                                    var valid27 = true;
                                                                                   }
                                                                                   if (
-                                                                                    valid18
+                                                                                    valid27
                                                                                   ) {
                                                                                     if (
-                                                                                      data29.parseMs !==
+                                                                                      data38.parseMs !==
                                                                                       undefined
                                                                                     ) {
-                                                                                      let data39 =
-                                                                                        data29.parseMs;
-                                                                                      const _errs80 =
+                                                                                      let data48 =
+                                                                                        data38.parseMs;
+                                                                                      const _errs104 =
                                                                                         errors;
                                                                                       if (!(
-                                                                                        typeof data39 ==
+                                                                                        typeof data48 ==
                                                                                           "number" &&
                                                                                         !(
-                                                                                          data39 %
+                                                                                          data48 %
                                                                                           1
                                                                                         ) &&
                                                                                         !isNaN(
-                                                                                          data39,
+                                                                                          data48,
                                                                                         ) &&
                                                                                         isFinite(
-                                                                                          data39,
+                                                                                          data48,
                                                                                         )
                                                                                       )) {
                                                                                         validate43.errors =
@@ -15487,20 +15980,20 @@ function validate43(
                                                                                       }
                                                                                       if (
                                                                                         errors ===
-                                                                                        _errs80
+                                                                                        _errs104
                                                                                       ) {
                                                                                         if (
-                                                                                          typeof data39 ==
+                                                                                          typeof data48 ==
                                                                                             "number" &&
                                                                                           isFinite(
-                                                                                            data39,
+                                                                                            data48,
                                                                                           )
                                                                                         ) {
                                                                                           if (
-                                                                                            data39 >
+                                                                                            data48 >
                                                                                               20000 ||
                                                                                             isNaN(
-                                                                                              data39,
+                                                                                              data48,
                                                                                             )
                                                                                           ) {
                                                                                             validate43.errors =
@@ -15526,10 +16019,10 @@ function validate43(
                                                                                             return false;
                                                                                           } else {
                                                                                             if (
-                                                                                              data39 <
+                                                                                              data48 <
                                                                                                 1 ||
                                                                                               isNaN(
-                                                                                                data39,
+                                                                                                data48,
                                                                                               )
                                                                                             ) {
                                                                                               validate43.errors =
@@ -15557,35 +16050,35 @@ function validate43(
                                                                                           }
                                                                                         }
                                                                                       }
-                                                                                      var valid18 =
-                                                                                        _errs80 ===
+                                                                                      var valid27 =
+                                                                                        _errs104 ===
                                                                                         errors;
                                                                                     } else {
-                                                                                      var valid18 = true;
+                                                                                      var valid27 = true;
                                                                                     }
                                                                                     if (
-                                                                                      valid18
+                                                                                      valid27
                                                                                     ) {
                                                                                       if (
-                                                                                        data29.workerMs !==
+                                                                                        data38.workerMs !==
                                                                                         undefined
                                                                                       ) {
-                                                                                        let data40 =
-                                                                                          data29.workerMs;
-                                                                                        const _errs82 =
+                                                                                        let data49 =
+                                                                                          data38.workerMs;
+                                                                                        const _errs106 =
                                                                                           errors;
                                                                                         if (!(
-                                                                                          typeof data40 ==
+                                                                                          typeof data49 ==
                                                                                             "number" &&
                                                                                           !(
-                                                                                            data40 %
+                                                                                            data49 %
                                                                                             1
                                                                                           ) &&
                                                                                           !isNaN(
-                                                                                            data40,
+                                                                                            data49,
                                                                                           ) &&
                                                                                           isFinite(
-                                                                                            data40,
+                                                                                            data49,
                                                                                           )
                                                                                         )) {
                                                                                           validate43.errors =
@@ -15610,20 +16103,20 @@ function validate43(
                                                                                         }
                                                                                         if (
                                                                                           errors ===
-                                                                                          _errs82
+                                                                                          _errs106
                                                                                         ) {
                                                                                           if (
-                                                                                            typeof data40 ==
+                                                                                            typeof data49 ==
                                                                                               "number" &&
                                                                                             isFinite(
-                                                                                              data40,
+                                                                                              data49,
                                                                                             )
                                                                                           ) {
                                                                                             if (
-                                                                                              data40 >
+                                                                                              data49 >
                                                                                                 60000 ||
                                                                                               isNaN(
-                                                                                                data40,
+                                                                                                data49,
                                                                                               )
                                                                                             ) {
                                                                                               validate43.errors =
@@ -15649,10 +16142,10 @@ function validate43(
                                                                                               return false;
                                                                                             } else {
                                                                                               if (
-                                                                                                data40 <
+                                                                                                data49 <
                                                                                                   1 ||
                                                                                                 isNaN(
-                                                                                                  data40,
+                                                                                                  data49,
                                                                                                 )
                                                                                               ) {
                                                                                                 validate43.errors =
@@ -15680,35 +16173,35 @@ function validate43(
                                                                                             }
                                                                                           }
                                                                                         }
-                                                                                        var valid18 =
-                                                                                          _errs82 ===
+                                                                                        var valid27 =
+                                                                                          _errs106 ===
                                                                                           errors;
                                                                                       } else {
-                                                                                        var valid18 = true;
+                                                                                        var valid27 = true;
                                                                                       }
                                                                                       if (
-                                                                                        valid18
+                                                                                        valid27
                                                                                       ) {
                                                                                         if (
-                                                                                          data29.workerMemoryMiB !==
+                                                                                          data38.workerMemoryMiB !==
                                                                                           undefined
                                                                                         ) {
-                                                                                          let data41 =
-                                                                                            data29.workerMemoryMiB;
-                                                                                          const _errs84 =
+                                                                                          let data50 =
+                                                                                            data38.workerMemoryMiB;
+                                                                                          const _errs108 =
                                                                                             errors;
                                                                                           if (!(
-                                                                                            typeof data41 ==
+                                                                                            typeof data50 ==
                                                                                               "number" &&
                                                                                             !(
-                                                                                              data41 %
+                                                                                              data50 %
                                                                                               1
                                                                                             ) &&
                                                                                             !isNaN(
-                                                                                              data41,
+                                                                                              data50,
                                                                                             ) &&
                                                                                             isFinite(
-                                                                                              data41,
+                                                                                              data50,
                                                                                             )
                                                                                           )) {
                                                                                             validate43.errors =
@@ -15733,20 +16226,20 @@ function validate43(
                                                                                           }
                                                                                           if (
                                                                                             errors ===
-                                                                                            _errs84
+                                                                                            _errs108
                                                                                           ) {
                                                                                             if (
-                                                                                              typeof data41 ==
+                                                                                              typeof data50 ==
                                                                                                 "number" &&
                                                                                               isFinite(
-                                                                                                data41,
+                                                                                                data50,
                                                                                               )
                                                                                             ) {
                                                                                               if (
-                                                                                                data41 >
+                                                                                                data50 >
                                                                                                   2048 ||
                                                                                                 isNaN(
-                                                                                                  data41,
+                                                                                                  data50,
                                                                                                 )
                                                                                               ) {
                                                                                                 validate43.errors =
@@ -15772,10 +16265,10 @@ function validate43(
                                                                                                 return false;
                                                                                               } else {
                                                                                                 if (
-                                                                                                  data41 <
+                                                                                                  data50 <
                                                                                                     1 ||
                                                                                                   isNaN(
-                                                                                                    data41,
+                                                                                                    data50,
                                                                                                   )
                                                                                                 ) {
                                                                                                   validate43.errors =
@@ -15803,35 +16296,35 @@ function validate43(
                                                                                               }
                                                                                             }
                                                                                           }
-                                                                                          var valid18 =
-                                                                                            _errs84 ===
+                                                                                          var valid27 =
+                                                                                            _errs108 ===
                                                                                             errors;
                                                                                         } else {
-                                                                                          var valid18 = true;
+                                                                                          var valid27 = true;
                                                                                         }
                                                                                         if (
-                                                                                          valid18
+                                                                                          valid27
                                                                                         ) {
                                                                                           if (
-                                                                                            data29.tokenCount !==
+                                                                                            data38.tokenCount !==
                                                                                             undefined
                                                                                           ) {
-                                                                                            let data42 =
-                                                                                              data29.tokenCount;
-                                                                                            const _errs86 =
+                                                                                            let data51 =
+                                                                                              data38.tokenCount;
+                                                                                            const _errs110 =
                                                                                               errors;
                                                                                             if (!(
-                                                                                              typeof data42 ==
+                                                                                              typeof data51 ==
                                                                                                 "number" &&
                                                                                               !(
-                                                                                                data42 %
+                                                                                                data51 %
                                                                                                 1
                                                                                               ) &&
                                                                                               !isNaN(
-                                                                                                data42,
+                                                                                                data51,
                                                                                               ) &&
                                                                                               isFinite(
-                                                                                                data42,
+                                                                                                data51,
                                                                                               )
                                                                                             )) {
                                                                                               validate43.errors =
@@ -15856,20 +16349,20 @@ function validate43(
                                                                                             }
                                                                                             if (
                                                                                               errors ===
-                                                                                              _errs86
+                                                                                              _errs110
                                                                                             ) {
                                                                                               if (
-                                                                                                typeof data42 ==
+                                                                                                typeof data51 ==
                                                                                                   "number" &&
                                                                                                 isFinite(
-                                                                                                  data42,
+                                                                                                  data51,
                                                                                                 )
                                                                                               ) {
                                                                                                 if (
-                                                                                                  data42 >
+                                                                                                  data51 >
                                                                                                     4000000 ||
                                                                                                   isNaN(
-                                                                                                    data42,
+                                                                                                    data51,
                                                                                                   )
                                                                                                 ) {
                                                                                                   validate43.errors =
@@ -15895,10 +16388,10 @@ function validate43(
                                                                                                   return false;
                                                                                                 } else {
                                                                                                   if (
-                                                                                                    data42 <
+                                                                                                    data51 <
                                                                                                       1 ||
                                                                                                     isNaN(
-                                                                                                      data42,
+                                                                                                      data51,
                                                                                                     )
                                                                                                   ) {
                                                                                                     validate43.errors =
@@ -15926,35 +16419,35 @@ function validate43(
                                                                                                 }
                                                                                               }
                                                                                             }
-                                                                                            var valid18 =
-                                                                                              _errs86 ===
+                                                                                            var valid27 =
+                                                                                              _errs110 ===
                                                                                               errors;
                                                                                           } else {
-                                                                                            var valid18 = true;
+                                                                                            var valid27 = true;
                                                                                           }
                                                                                           if (
-                                                                                            valid18
+                                                                                            valid27
                                                                                           ) {
                                                                                             if (
-                                                                                              data29.tokenBytes !==
+                                                                                              data38.tokenBytes !==
                                                                                               undefined
                                                                                             ) {
-                                                                                              let data43 =
-                                                                                                data29.tokenBytes;
-                                                                                              const _errs88 =
+                                                                                              let data52 =
+                                                                                                data38.tokenBytes;
+                                                                                              const _errs112 =
                                                                                                 errors;
                                                                                               if (!(
-                                                                                                typeof data43 ==
+                                                                                                typeof data52 ==
                                                                                                   "number" &&
                                                                                                 !(
-                                                                                                  data43 %
+                                                                                                  data52 %
                                                                                                   1
                                                                                                 ) &&
                                                                                                 !isNaN(
-                                                                                                  data43,
+                                                                                                  data52,
                                                                                                 ) &&
                                                                                                 isFinite(
-                                                                                                  data43,
+                                                                                                  data52,
                                                                                                 )
                                                                                               )) {
                                                                                                 validate43.errors =
@@ -15979,20 +16472,20 @@ function validate43(
                                                                                               }
                                                                                               if (
                                                                                                 errors ===
-                                                                                                _errs88
+                                                                                                _errs112
                                                                                               ) {
                                                                                                 if (
-                                                                                                  typeof data43 ==
+                                                                                                  typeof data52 ==
                                                                                                     "number" &&
                                                                                                   isFinite(
-                                                                                                    data43,
+                                                                                                    data52,
                                                                                                   )
                                                                                                 ) {
                                                                                                   if (
-                                                                                                    data43 >
+                                                                                                    data52 >
                                                                                                       1048576 ||
                                                                                                     isNaN(
-                                                                                                      data43,
+                                                                                                      data52,
                                                                                                     )
                                                                                                   ) {
                                                                                                     validate43.errors =
@@ -16018,10 +16511,10 @@ function validate43(
                                                                                                     return false;
                                                                                                   } else {
                                                                                                     if (
-                                                                                                      data43 <
+                                                                                                      data52 <
                                                                                                         1 ||
                                                                                                       isNaN(
-                                                                                                        data43,
+                                                                                                        data52,
                                                                                                       )
                                                                                                     ) {
                                                                                                       validate43.errors =
@@ -16049,35 +16542,35 @@ function validate43(
                                                                                                   }
                                                                                                 }
                                                                                               }
-                                                                                              var valid18 =
-                                                                                                _errs88 ===
+                                                                                              var valid27 =
+                                                                                                _errs112 ===
                                                                                                 errors;
                                                                                             } else {
-                                                                                              var valid18 = true;
+                                                                                              var valid27 = true;
                                                                                             }
                                                                                             if (
-                                                                                              valid18
+                                                                                              valid27
                                                                                             ) {
                                                                                               if (
-                                                                                                data29.axiomCount !==
+                                                                                                data38.axiomCount !==
                                                                                                 undefined
                                                                                               ) {
-                                                                                                let data44 =
-                                                                                                  data29.axiomCount;
-                                                                                                const _errs90 =
+                                                                                                let data53 =
+                                                                                                  data38.axiomCount;
+                                                                                                const _errs114 =
                                                                                                   errors;
                                                                                                 if (!(
-                                                                                                  typeof data44 ==
+                                                                                                  typeof data53 ==
                                                                                                     "number" &&
                                                                                                   !(
-                                                                                                    data44 %
+                                                                                                    data53 %
                                                                                                     1
                                                                                                   ) &&
                                                                                                   !isNaN(
-                                                                                                    data44,
+                                                                                                    data53,
                                                                                                   ) &&
                                                                                                   isFinite(
-                                                                                                    data44,
+                                                                                                    data53,
                                                                                                   )
                                                                                                 )) {
                                                                                                   validate43.errors =
@@ -16102,20 +16595,20 @@ function validate43(
                                                                                                 }
                                                                                                 if (
                                                                                                   errors ===
-                                                                                                  _errs90
+                                                                                                  _errs114
                                                                                                 ) {
                                                                                                   if (
-                                                                                                    typeof data44 ==
+                                                                                                    typeof data53 ==
                                                                                                       "number" &&
                                                                                                     isFinite(
-                                                                                                      data44,
+                                                                                                      data53,
                                                                                                     )
                                                                                                   ) {
                                                                                                     if (
-                                                                                                      data44 >
+                                                                                                      data53 >
                                                                                                         200000 ||
                                                                                                       isNaN(
-                                                                                                        data44,
+                                                                                                        data53,
                                                                                                       )
                                                                                                     ) {
                                                                                                       validate43.errors =
@@ -16141,10 +16634,10 @@ function validate43(
                                                                                                       return false;
                                                                                                     } else {
                                                                                                       if (
-                                                                                                        data44 <
+                                                                                                        data53 <
                                                                                                           1 ||
                                                                                                         isNaN(
-                                                                                                          data44,
+                                                                                                          data53,
                                                                                                         )
                                                                                                       ) {
                                                                                                         validate43.errors =
@@ -16172,35 +16665,35 @@ function validate43(
                                                                                                     }
                                                                                                   }
                                                                                                 }
-                                                                                                var valid18 =
-                                                                                                  _errs90 ===
+                                                                                                var valid27 =
+                                                                                                  _errs114 ===
                                                                                                   errors;
                                                                                               } else {
-                                                                                                var valid18 = true;
+                                                                                                var valid27 = true;
                                                                                               }
                                                                                               if (
-                                                                                                valid18
+                                                                                                valid27
                                                                                               ) {
                                                                                                 if (
-                                                                                                  data29.blankNodeCount !==
+                                                                                                  data38.blankNodeCount !==
                                                                                                   undefined
                                                                                                 ) {
-                                                                                                  let data45 =
-                                                                                                    data29.blankNodeCount;
-                                                                                                  const _errs92 =
+                                                                                                  let data54 =
+                                                                                                    data38.blankNodeCount;
+                                                                                                  const _errs116 =
                                                                                                     errors;
                                                                                                   if (!(
-                                                                                                    typeof data45 ==
+                                                                                                    typeof data54 ==
                                                                                                       "number" &&
                                                                                                     !(
-                                                                                                      data45 %
+                                                                                                      data54 %
                                                                                                       1
                                                                                                     ) &&
                                                                                                     !isNaN(
-                                                                                                      data45,
+                                                                                                      data54,
                                                                                                     ) &&
                                                                                                     isFinite(
-                                                                                                      data45,
+                                                                                                      data54,
                                                                                                     )
                                                                                                   )) {
                                                                                                     validate43.errors =
@@ -16225,20 +16718,20 @@ function validate43(
                                                                                                   }
                                                                                                   if (
                                                                                                     errors ===
-                                                                                                    _errs92
+                                                                                                    _errs116
                                                                                                   ) {
                                                                                                     if (
-                                                                                                      typeof data45 ==
+                                                                                                      typeof data54 ==
                                                                                                         "number" &&
                                                                                                       isFinite(
-                                                                                                        data45,
+                                                                                                        data54,
                                                                                                       )
                                                                                                     ) {
                                                                                                       if (
-                                                                                                        data45 >
+                                                                                                        data54 >
                                                                                                           1000000 ||
                                                                                                         isNaN(
-                                                                                                          data45,
+                                                                                                          data54,
                                                                                                         )
                                                                                                       ) {
                                                                                                         validate43.errors =
@@ -16264,10 +16757,10 @@ function validate43(
                                                                                                         return false;
                                                                                                       } else {
                                                                                                         if (
-                                                                                                          data45 <
+                                                                                                          data54 <
                                                                                                             1 ||
                                                                                                           isNaN(
-                                                                                                            data45,
+                                                                                                            data54,
                                                                                                           )
                                                                                                         ) {
                                                                                                           validate43.errors =
@@ -16295,35 +16788,35 @@ function validate43(
                                                                                                       }
                                                                                                     }
                                                                                                   }
-                                                                                                  var valid18 =
-                                                                                                    _errs92 ===
+                                                                                                  var valid27 =
+                                                                                                    _errs116 ===
                                                                                                     errors;
                                                                                                 } else {
-                                                                                                  var valid18 = true;
+                                                                                                  var valid27 = true;
                                                                                                 }
                                                                                                 if (
-                                                                                                  valid18
+                                                                                                  valid27
                                                                                                 ) {
                                                                                                   if (
-                                                                                                    data29.rdfQuadCount !==
+                                                                                                    data38.rdfQuadCount !==
                                                                                                     undefined
                                                                                                   ) {
-                                                                                                    let data46 =
-                                                                                                      data29.rdfQuadCount;
-                                                                                                    const _errs94 =
+                                                                                                    let data55 =
+                                                                                                      data38.rdfQuadCount;
+                                                                                                    const _errs118 =
                                                                                                       errors;
                                                                                                     if (!(
-                                                                                                      typeof data46 ==
+                                                                                                      typeof data55 ==
                                                                                                         "number" &&
                                                                                                       !(
-                                                                                                        data46 %
+                                                                                                        data55 %
                                                                                                         1
                                                                                                       ) &&
                                                                                                       !isNaN(
-                                                                                                        data46,
+                                                                                                        data55,
                                                                                                       ) &&
                                                                                                       isFinite(
-                                                                                                        data46,
+                                                                                                        data55,
                                                                                                       )
                                                                                                     )) {
                                                                                                       validate43.errors =
@@ -16348,20 +16841,20 @@ function validate43(
                                                                                                     }
                                                                                                     if (
                                                                                                       errors ===
-                                                                                                      _errs94
+                                                                                                      _errs118
                                                                                                     ) {
                                                                                                       if (
-                                                                                                        typeof data46 ==
+                                                                                                        typeof data55 ==
                                                                                                           "number" &&
                                                                                                         isFinite(
-                                                                                                          data46,
+                                                                                                          data55,
                                                                                                         )
                                                                                                       ) {
                                                                                                         if (
-                                                                                                          data46 >
+                                                                                                          data55 >
                                                                                                             1000000 ||
                                                                                                           isNaN(
-                                                                                                            data46,
+                                                                                                            data55,
                                                                                                           )
                                                                                                         ) {
                                                                                                           validate43.errors =
@@ -16387,10 +16880,10 @@ function validate43(
                                                                                                           return false;
                                                                                                         } else {
                                                                                                           if (
-                                                                                                            data46 <
+                                                                                                            data55 <
                                                                                                               1 ||
                                                                                                             isNaN(
-                                                                                                              data46,
+                                                                                                              data55,
                                                                                                             )
                                                                                                           ) {
                                                                                                             validate43.errors =
@@ -16418,35 +16911,35 @@ function validate43(
                                                                                                         }
                                                                                                       }
                                                                                                     }
-                                                                                                    var valid18 =
-                                                                                                      _errs94 ===
+                                                                                                    var valid27 =
+                                                                                                      _errs118 ===
                                                                                                       errors;
                                                                                                   } else {
-                                                                                                    var valid18 = true;
+                                                                                                    var valid27 = true;
                                                                                                   }
                                                                                                   if (
-                                                                                                    valid18
+                                                                                                    valid27
                                                                                                   ) {
                                                                                                     if (
-                                                                                                      data29.rdfListLength !==
+                                                                                                      data38.rdfListLength !==
                                                                                                       undefined
                                                                                                     ) {
-                                                                                                      let data47 =
-                                                                                                        data29.rdfListLength;
-                                                                                                      const _errs96 =
+                                                                                                      let data56 =
+                                                                                                        data38.rdfListLength;
+                                                                                                      const _errs120 =
                                                                                                         errors;
                                                                                                       if (!(
-                                                                                                        typeof data47 ==
+                                                                                                        typeof data56 ==
                                                                                                           "number" &&
                                                                                                         !(
-                                                                                                          data47 %
+                                                                                                          data56 %
                                                                                                           1
                                                                                                         ) &&
                                                                                                         !isNaN(
-                                                                                                          data47,
+                                                                                                          data56,
                                                                                                         ) &&
                                                                                                         isFinite(
-                                                                                                          data47,
+                                                                                                          data56,
                                                                                                         )
                                                                                                       )) {
                                                                                                         validate43.errors =
@@ -16471,20 +16964,20 @@ function validate43(
                                                                                                       }
                                                                                                       if (
                                                                                                         errors ===
-                                                                                                        _errs96
+                                                                                                        _errs120
                                                                                                       ) {
                                                                                                         if (
-                                                                                                          typeof data47 ==
+                                                                                                          typeof data56 ==
                                                                                                             "number" &&
                                                                                                           isFinite(
-                                                                                                            data47,
+                                                                                                            data56,
                                                                                                           )
                                                                                                         ) {
                                                                                                           if (
-                                                                                                            data47 >
+                                                                                                            data56 >
                                                                                                               1000000 ||
                                                                                                             isNaN(
-                                                                                                              data47,
+                                                                                                              data56,
                                                                                                             )
                                                                                                           ) {
                                                                                                             validate43.errors =
@@ -16510,10 +17003,10 @@ function validate43(
                                                                                                             return false;
                                                                                                           } else {
                                                                                                             if (
-                                                                                                              data47 <
+                                                                                                              data56 <
                                                                                                                 1 ||
                                                                                                               isNaN(
-                                                                                                                data47,
+                                                                                                                data56,
                                                                                                               )
                                                                                                             ) {
                                                                                                               validate43.errors =
@@ -16541,35 +17034,35 @@ function validate43(
                                                                                                           }
                                                                                                         }
                                                                                                       }
-                                                                                                      var valid18 =
-                                                                                                        _errs96 ===
+                                                                                                      var valid27 =
+                                                                                                        _errs120 ===
                                                                                                         errors;
                                                                                                     } else {
-                                                                                                      var valid18 = true;
+                                                                                                      var valid27 = true;
                                                                                                     }
                                                                                                     if (
-                                                                                                      valid18
+                                                                                                      valid27
                                                                                                     ) {
                                                                                                       if (
-                                                                                                        data29.parserDepth !==
+                                                                                                        data38.parserDepth !==
                                                                                                         undefined
                                                                                                       ) {
-                                                                                                        let data48 =
-                                                                                                          data29.parserDepth;
-                                                                                                        const _errs98 =
+                                                                                                        let data57 =
+                                                                                                          data38.parserDepth;
+                                                                                                        const _errs122 =
                                                                                                           errors;
                                                                                                         if (!(
-                                                                                                          typeof data48 ==
+                                                                                                          typeof data57 ==
                                                                                                             "number" &&
                                                                                                           !(
-                                                                                                            data48 %
+                                                                                                            data57 %
                                                                                                             1
                                                                                                           ) &&
                                                                                                           !isNaN(
-                                                                                                            data48,
+                                                                                                            data57,
                                                                                                           ) &&
                                                                                                           isFinite(
-                                                                                                            data48,
+                                                                                                            data57,
                                                                                                           )
                                                                                                         )) {
                                                                                                           validate43.errors =
@@ -16594,20 +17087,20 @@ function validate43(
                                                                                                         }
                                                                                                         if (
                                                                                                           errors ===
-                                                                                                          _errs98
+                                                                                                          _errs122
                                                                                                         ) {
                                                                                                           if (
-                                                                                                            typeof data48 ==
+                                                                                                            typeof data57 ==
                                                                                                               "number" &&
                                                                                                             isFinite(
-                                                                                                              data48,
+                                                                                                              data57,
                                                                                                             )
                                                                                                           ) {
                                                                                                             if (
-                                                                                                              data48 >
+                                                                                                              data57 >
                                                                                                                 128 ||
                                                                                                               isNaN(
-                                                                                                                data48,
+                                                                                                                data57,
                                                                                                               )
                                                                                                             ) {
                                                                                                               validate43.errors =
@@ -16633,10 +17126,10 @@ function validate43(
                                                                                                               return false;
                                                                                                             } else {
                                                                                                               if (
-                                                                                                                data48 <
+                                                                                                                data57 <
                                                                                                                   1 ||
                                                                                                                 isNaN(
-                                                                                                                  data48,
+                                                                                                                  data57,
                                                                                                                 )
                                                                                                               ) {
                                                                                                                 validate43.errors =
@@ -16664,35 +17157,35 @@ function validate43(
                                                                                                             }
                                                                                                           }
                                                                                                         }
-                                                                                                        var valid18 =
-                                                                                                          _errs98 ===
+                                                                                                        var valid27 =
+                                                                                                          _errs122 ===
                                                                                                           errors;
                                                                                                       } else {
-                                                                                                        var valid18 = true;
+                                                                                                        var valid27 = true;
                                                                                                       }
                                                                                                       if (
-                                                                                                        valid18
+                                                                                                        valid27
                                                                                                       ) {
                                                                                                         if (
-                                                                                                          data29.entityDeclarations !==
+                                                                                                          data38.entityDeclarations !==
                                                                                                           undefined
                                                                                                         ) {
-                                                                                                          let data49 =
-                                                                                                            data29.entityDeclarations;
-                                                                                                          const _errs100 =
+                                                                                                          let data58 =
+                                                                                                            data38.entityDeclarations;
+                                                                                                          const _errs124 =
                                                                                                             errors;
                                                                                                           if (!(
-                                                                                                            typeof data49 ==
+                                                                                                            typeof data58 ==
                                                                                                               "number" &&
                                                                                                             !(
-                                                                                                              data49 %
+                                                                                                              data58 %
                                                                                                               1
                                                                                                             ) &&
                                                                                                             !isNaN(
-                                                                                                              data49,
+                                                                                                              data58,
                                                                                                             ) &&
                                                                                                             isFinite(
-                                                                                                              data49,
+                                                                                                              data58,
                                                                                                             )
                                                                                                           )) {
                                                                                                             validate43.errors =
@@ -16717,20 +17210,20 @@ function validate43(
                                                                                                           }
                                                                                                           if (
                                                                                                             errors ===
-                                                                                                            _errs100
+                                                                                                            _errs124
                                                                                                           ) {
                                                                                                             if (
-                                                                                                              typeof data49 ==
+                                                                                                              typeof data58 ==
                                                                                                                 "number" &&
                                                                                                               isFinite(
-                                                                                                                data49,
+                                                                                                                data58,
                                                                                                               )
                                                                                                             ) {
                                                                                                               if (
-                                                                                                                data49 >
+                                                                                                                data58 >
                                                                                                                   64 ||
                                                                                                                 isNaN(
-                                                                                                                  data49,
+                                                                                                                  data58,
                                                                                                                 )
                                                                                                               ) {
                                                                                                                 validate43.errors =
@@ -16756,10 +17249,10 @@ function validate43(
                                                                                                                 return false;
                                                                                                               } else {
                                                                                                                 if (
-                                                                                                                  data49 <
+                                                                                                                  data58 <
                                                                                                                     0 ||
                                                                                                                   isNaN(
-                                                                                                                    data49,
+                                                                                                                    data58,
                                                                                                                   )
                                                                                                                 ) {
                                                                                                                   validate43.errors =
@@ -16787,35 +17280,35 @@ function validate43(
                                                                                                               }
                                                                                                             }
                                                                                                           }
-                                                                                                          var valid18 =
-                                                                                                            _errs100 ===
+                                                                                                          var valid27 =
+                                                                                                            _errs124 ===
                                                                                                             errors;
                                                                                                         } else {
-                                                                                                          var valid18 = true;
+                                                                                                          var valid27 = true;
                                                                                                         }
                                                                                                         if (
-                                                                                                          valid18
+                                                                                                          valid27
                                                                                                         ) {
                                                                                                           if (
-                                                                                                            data29.entityExpansionDepth !==
+                                                                                                            data38.entityExpansionDepth !==
                                                                                                             undefined
                                                                                                           ) {
-                                                                                                            let data50 =
-                                                                                                              data29.entityExpansionDepth;
-                                                                                                            const _errs102 =
+                                                                                                            let data59 =
+                                                                                                              data38.entityExpansionDepth;
+                                                                                                            const _errs126 =
                                                                                                               errors;
                                                                                                             if (!(
-                                                                                                              typeof data50 ==
+                                                                                                              typeof data59 ==
                                                                                                                 "number" &&
                                                                                                               !(
-                                                                                                                data50 %
+                                                                                                                data59 %
                                                                                                                 1
                                                                                                               ) &&
                                                                                                               !isNaN(
-                                                                                                                data50,
+                                                                                                                data59,
                                                                                                               ) &&
                                                                                                               isFinite(
-                                                                                                                data50,
+                                                                                                                data59,
                                                                                                               )
                                                                                                             )) {
                                                                                                               validate43.errors =
@@ -16840,20 +17333,20 @@ function validate43(
                                                                                                             }
                                                                                                             if (
                                                                                                               errors ===
-                                                                                                              _errs102
+                                                                                                              _errs126
                                                                                                             ) {
                                                                                                               if (
-                                                                                                                typeof data50 ==
+                                                                                                                typeof data59 ==
                                                                                                                   "number" &&
                                                                                                                 isFinite(
-                                                                                                                  data50,
+                                                                                                                  data59,
                                                                                                                 )
                                                                                                               ) {
                                                                                                                 if (
-                                                                                                                  data50 >
+                                                                                                                  data59 >
                                                                                                                     8 ||
                                                                                                                   isNaN(
-                                                                                                                    data50,
+                                                                                                                    data59,
                                                                                                                   )
                                                                                                                 ) {
                                                                                                                   validate43.errors =
@@ -16879,10 +17372,10 @@ function validate43(
                                                                                                                   return false;
                                                                                                                 } else {
                                                                                                                   if (
-                                                                                                                    data50 <
+                                                                                                                    data59 <
                                                                                                                       0 ||
                                                                                                                     isNaN(
-                                                                                                                      data50,
+                                                                                                                      data59,
                                                                                                                     )
                                                                                                                   ) {
                                                                                                                     validate43.errors =
@@ -16910,35 +17403,35 @@ function validate43(
                                                                                                                 }
                                                                                                               }
                                                                                                             }
-                                                                                                            var valid18 =
-                                                                                                              _errs102 ===
+                                                                                                            var valid27 =
+                                                                                                              _errs126 ===
                                                                                                               errors;
                                                                                                           } else {
-                                                                                                            var valid18 = true;
+                                                                                                            var valid27 = true;
                                                                                                           }
                                                                                                           if (
-                                                                                                            valid18
+                                                                                                            valid27
                                                                                                           ) {
                                                                                                             if (
-                                                                                                              data29.entityReplacementBytes !==
+                                                                                                              data38.entityReplacementBytes !==
                                                                                                               undefined
                                                                                                             ) {
-                                                                                                              let data51 =
-                                                                                                                data29.entityReplacementBytes;
-                                                                                                              const _errs104 =
+                                                                                                              let data60 =
+                                                                                                                data38.entityReplacementBytes;
+                                                                                                              const _errs128 =
                                                                                                                 errors;
                                                                                                               if (!(
-                                                                                                                typeof data51 ==
+                                                                                                                typeof data60 ==
                                                                                                                   "number" &&
                                                                                                                 !(
-                                                                                                                  data51 %
+                                                                                                                  data60 %
                                                                                                                   1
                                                                                                                 ) &&
                                                                                                                 !isNaN(
-                                                                                                                  data51,
+                                                                                                                  data60,
                                                                                                                 ) &&
                                                                                                                 isFinite(
-                                                                                                                  data51,
+                                                                                                                  data60,
                                                                                                                 )
                                                                                                               )) {
                                                                                                                 validate43.errors =
@@ -16963,20 +17456,20 @@ function validate43(
                                                                                                               }
                                                                                                               if (
                                                                                                                 errors ===
-                                                                                                                _errs104
+                                                                                                                _errs128
                                                                                                               ) {
                                                                                                                 if (
-                                                                                                                  typeof data51 ==
+                                                                                                                  typeof data60 ==
                                                                                                                     "number" &&
                                                                                                                   isFinite(
-                                                                                                                    data51,
+                                                                                                                    data60,
                                                                                                                   )
                                                                                                                 ) {
                                                                                                                   if (
-                                                                                                                    data51 >
+                                                                                                                    data60 >
                                                                                                                       65536 ||
                                                                                                                     isNaN(
-                                                                                                                      data51,
+                                                                                                                      data60,
                                                                                                                     )
                                                                                                                   ) {
                                                                                                                     validate43.errors =
@@ -17002,10 +17495,10 @@ function validate43(
                                                                                                                     return false;
                                                                                                                   } else {
                                                                                                                     if (
-                                                                                                                      data51 <
+                                                                                                                      data60 <
                                                                                                                         1 ||
                                                                                                                       isNaN(
-                                                                                                                        data51,
+                                                                                                                        data60,
                                                                                                                       )
                                                                                                                     ) {
                                                                                                                       validate43.errors =
@@ -17033,24 +17526,24 @@ function validate43(
                                                                                                                   }
                                                                                                                 }
                                                                                                               }
-                                                                                                              var valid18 =
-                                                                                                                _errs104 ===
+                                                                                                              var valid27 =
+                                                                                                                _errs128 ===
                                                                                                                 errors;
                                                                                                             } else {
-                                                                                                              var valid18 = true;
+                                                                                                              var valid27 = true;
                                                                                                             }
                                                                                                             if (
-                                                                                                              valid18
+                                                                                                              valid27
                                                                                                             ) {
                                                                                                               if (
-                                                                                                                data29.importFetchCount !==
+                                                                                                                data38.importFetchCount !==
                                                                                                                 undefined
                                                                                                               ) {
-                                                                                                                const _errs106 =
+                                                                                                                const _errs130 =
                                                                                                                   errors;
                                                                                                                 if (
                                                                                                                   0 !==
-                                                                                                                  data29.importFetchCount
+                                                                                                                  data38.importFetchCount
                                                                                                                 ) {
                                                                                                                   validate43.errors =
                                                                                                                     [
@@ -17072,11 +17565,11 @@ function validate43(
                                                                                                                     ];
                                                                                                                   return false;
                                                                                                                 }
-                                                                                                                var valid18 =
-                                                                                                                  _errs106 ===
+                                                                                                                var valid27 =
+                                                                                                                  _errs130 ===
                                                                                                                   errors;
                                                                                                               } else {
-                                                                                                                var valid18 = true;
+                                                                                                                var valid27 = true;
                                                                                                               }
                                                                                                             }
                                                                                                           }
@@ -17123,31 +17616,31 @@ function validate43(
                                                               return false;
                                                             }
                                                           }
-                                                          var valid15 =
-                                                            _errs59 === errors;
+                                                          var valid24 =
+                                                            _errs83 === errors;
                                                         } else {
-                                                          var valid15 = true;
+                                                          var valid24 = true;
                                                         }
-                                                        if (valid15) {
+                                                        if (valid24) {
                                                           if (
-                                                            data3.dependencyTranslations !==
+                                                            data12.dependencyTranslations !==
                                                             undefined
                                                           ) {
-                                                            let data53 =
-                                                              data3.dependencyTranslations;
-                                                            const _errs107 =
+                                                            let data62 =
+                                                              data12.dependencyTranslations;
+                                                            const _errs131 =
                                                               errors;
                                                             if (
                                                               errors ===
-                                                              _errs107
+                                                              _errs131
                                                             ) {
                                                               if (
                                                                 Array.isArray(
-                                                                  data53,
+                                                                  data62,
                                                                 )
                                                               ) {
                                                                 if (
-                                                                  data53.length >
+                                                                  data62.length >
                                                                   64
                                                                 ) {
                                                                   validate43.errors =
@@ -17171,7 +17664,7 @@ function validate43(
                                                                   return false;
                                                                 } else {
                                                                   if (
-                                                                    data53.length <
+                                                                    data62.length <
                                                                     1
                                                                   ) {
                                                                     validate43.errors =
@@ -17194,57 +17687,57 @@ function validate43(
                                                                       ];
                                                                     return false;
                                                                   } else {
-                                                                    var valid19 = true;
+                                                                    var valid28 = true;
                                                                     const len0 =
-                                                                      data53.length;
+                                                                      data62.length;
                                                                     for (
                                                                       let i0 = 0;
                                                                       i0 < len0;
                                                                       i0++
                                                                     ) {
-                                                                      let data54 =
-                                                                        data53[
+                                                                      let data63 =
+                                                                        data62[
                                                                           i0
                                                                         ];
-                                                                      const _errs109 =
+                                                                      const _errs133 =
                                                                         errors;
                                                                       if (
                                                                         errors ===
-                                                                        _errs109
+                                                                        _errs133
                                                                       ) {
                                                                         if (
-                                                                          data54 &&
-                                                                          typeof data54 ==
+                                                                          data63 &&
+                                                                          typeof data63 ==
                                                                             "object" &&
                                                                           !Array.isArray(
-                                                                            data54,
+                                                                            data63,
                                                                           )
                                                                         ) {
-                                                                          let missing6;
+                                                                          let missing8;
                                                                           if (
-                                                                            (data54.gate ===
+                                                                            (data63.gate ===
                                                                               undefined &&
-                                                                              (missing6 =
+                                                                              (missing8 =
                                                                                 "gate")) ||
-                                                                            (data54.enforcementTarget ===
+                                                                            (data63.enforcementTarget ===
                                                                               undefined &&
-                                                                              (missing6 =
+                                                                              (missing8 =
                                                                                 "enforcementTarget")) ||
-                                                                            (data54.unit ===
+                                                                            (data63.unit ===
                                                                               undefined &&
-                                                                              (missing6 =
+                                                                              (missing8 =
                                                                                 "unit")) ||
-                                                                            (data54.value ===
+                                                                            (data63.value ===
                                                                               undefined &&
-                                                                              (missing6 =
+                                                                              (missing8 =
                                                                                 "value")) ||
-                                                                            (data54.scope ===
+                                                                            (data63.scope ===
                                                                               undefined &&
-                                                                              (missing6 =
+                                                                              (missing8 =
                                                                                 "scope")) ||
-                                                                            (data54.enforcement ===
+                                                                            (data63.enforcement ===
                                                                               undefined &&
-                                                                              (missing6 =
+                                                                              (missing8 =
                                                                                 "enforcement"))
                                                                           ) {
                                                                             validate43.errors =
@@ -17261,31 +17754,31 @@ function validate43(
                                                                                   params:
                                                                                     {
                                                                                       missingProperty:
-                                                                                        missing6,
+                                                                                        missing8,
                                                                                     },
                                                                                   message:
                                                                                     "must have required property '" +
-                                                                                    missing6 +
+                                                                                    missing8 +
                                                                                     "'",
                                                                                 },
                                                                               ];
                                                                             return false;
                                                                           } else {
-                                                                            const _errs111 =
+                                                                            const _errs135 =
                                                                               errors;
-                                                                            for (const key3 in data54) {
+                                                                            for (const key4 in data63) {
                                                                               if (!(
-                                                                                key3 ===
+                                                                                key4 ===
                                                                                   "gate" ||
-                                                                                key3 ===
+                                                                                key4 ===
                                                                                   "unit" ||
-                                                                                key3 ===
+                                                                                key4 ===
                                                                                   "value" ||
-                                                                                key3 ===
+                                                                                key4 ===
                                                                                   "scope" ||
-                                                                                key3 ===
+                                                                                key4 ===
                                                                                   "enforcement" ||
-                                                                                key3 ===
+                                                                                key4 ===
                                                                                   "enforcementTarget"
                                                                               )) {
                                                                                 validate43.errors =
@@ -17302,7 +17795,7 @@ function validate43(
                                                                                       params:
                                                                                         {
                                                                                           additionalProperty:
-                                                                                            key3,
+                                                                                            key4,
                                                                                         },
                                                                                       message:
                                                                                         "must NOT have additional properties",
@@ -17313,28 +17806,28 @@ function validate43(
                                                                               }
                                                                             }
                                                                             if (
-                                                                              _errs111 ===
+                                                                              _errs135 ===
                                                                               errors
                                                                             ) {
                                                                               if (
-                                                                                data54.gate !==
+                                                                                data63.gate !==
                                                                                 undefined
                                                                               ) {
-                                                                                let data55 =
-                                                                                  data54.gate;
-                                                                                const _errs112 =
+                                                                                let data64 =
+                                                                                  data63.gate;
+                                                                                const _errs136 =
                                                                                   errors;
                                                                                 if (
                                                                                   errors ===
-                                                                                  _errs112
+                                                                                  _errs136
                                                                                 ) {
                                                                                   if (
-                                                                                    typeof data55 ===
+                                                                                    typeof data64 ===
                                                                                     "string"
                                                                                   ) {
                                                                                     if (
                                                                                       func2(
-                                                                                        data55,
+                                                                                        data64,
                                                                                       ) >
                                                                                       128
                                                                                     ) {
@@ -17362,7 +17855,7 @@ function validate43(
                                                                                     } else {
                                                                                       if (
                                                                                         func2(
-                                                                                          data55,
+                                                                                          data64,
                                                                                         ) <
                                                                                         1
                                                                                       ) {
@@ -17413,35 +17906,35 @@ function validate43(
                                                                                     return false;
                                                                                   }
                                                                                 }
-                                                                                var valid20 =
-                                                                                  _errs112 ===
+                                                                                var valid29 =
+                                                                                  _errs136 ===
                                                                                   errors;
                                                                               } else {
-                                                                                var valid20 = true;
+                                                                                var valid29 = true;
                                                                               }
                                                                               if (
-                                                                                valid20
+                                                                                valid29
                                                                               ) {
                                                                                 if (
-                                                                                  data54.unit !==
+                                                                                  data63.unit !==
                                                                                   undefined
                                                                                 ) {
-                                                                                  let data56 =
-                                                                                    data54.unit;
-                                                                                  const _errs114 =
+                                                                                  let data65 =
+                                                                                    data63.unit;
+                                                                                  const _errs138 =
                                                                                     errors;
                                                                                   if (!(
-                                                                                    data56 ===
+                                                                                    data65 ===
                                                                                       "bytes" ||
-                                                                                    data56 ===
+                                                                                    data65 ===
                                                                                       "count" ||
-                                                                                    data56 ===
+                                                                                    data65 ===
                                                                                       "depth" ||
-                                                                                    data56 ===
+                                                                                    data65 ===
                                                                                       "milliseconds" ||
-                                                                                    data56 ===
+                                                                                    data65 ===
                                                                                       "ratio" ||
-                                                                                    data56 ===
+                                                                                    data65 ===
                                                                                       "mebibytes"
                                                                                   )) {
                                                                                     validate43.errors =
@@ -17475,35 +17968,35 @@ function validate43(
                                                                                       ];
                                                                                     return false;
                                                                                   }
-                                                                                  var valid20 =
-                                                                                    _errs114 ===
+                                                                                  var valid29 =
+                                                                                    _errs138 ===
                                                                                     errors;
                                                                                 } else {
-                                                                                  var valid20 = true;
+                                                                                  var valid29 = true;
                                                                                 }
                                                                                 if (
-                                                                                  valid20
+                                                                                  valid29
                                                                                 ) {
                                                                                   if (
-                                                                                    data54.value !==
+                                                                                    data63.value !==
                                                                                     undefined
                                                                                   ) {
-                                                                                    let data57 =
-                                                                                      data54.value;
-                                                                                    const _errs115 =
+                                                                                    let data66 =
+                                                                                      data63.value;
+                                                                                    const _errs139 =
                                                                                       errors;
                                                                                     if (!(
-                                                                                      typeof data57 ==
+                                                                                      typeof data66 ==
                                                                                         "number" &&
                                                                                       !(
-                                                                                        data57 %
+                                                                                        data66 %
                                                                                         1
                                                                                       ) &&
                                                                                       !isNaN(
-                                                                                        data57,
+                                                                                        data66,
                                                                                       ) &&
                                                                                       isFinite(
-                                                                                        data57,
+                                                                                        data66,
                                                                                       )
                                                                                     )) {
                                                                                       validate43.errors =
@@ -17530,20 +18023,20 @@ function validate43(
                                                                                     }
                                                                                     if (
                                                                                       errors ===
-                                                                                      _errs115
+                                                                                      _errs139
                                                                                     ) {
                                                                                       if (
-                                                                                        typeof data57 ==
+                                                                                        typeof data66 ==
                                                                                           "number" &&
                                                                                         isFinite(
-                                                                                          data57,
+                                                                                          data66,
                                                                                         )
                                                                                       ) {
                                                                                         if (
-                                                                                          data57 >
+                                                                                          data66 >
                                                                                             9007199254740991 ||
                                                                                           isNaN(
-                                                                                            data57,
+                                                                                            data66,
                                                                                           )
                                                                                         ) {
                                                                                           validate43.errors =
@@ -17571,10 +18064,10 @@ function validate43(
                                                                                           return false;
                                                                                         } else {
                                                                                           if (
-                                                                                            data57 <
+                                                                                            data66 <
                                                                                               0 ||
                                                                                             isNaN(
-                                                                                              data57,
+                                                                                              data66,
                                                                                             )
                                                                                           ) {
                                                                                             validate43.errors =
@@ -17604,29 +18097,29 @@ function validate43(
                                                                                         }
                                                                                       }
                                                                                     }
-                                                                                    var valid20 =
-                                                                                      _errs115 ===
+                                                                                    var valid29 =
+                                                                                      _errs139 ===
                                                                                       errors;
                                                                                   } else {
-                                                                                    var valid20 = true;
+                                                                                    var valid29 = true;
                                                                                   }
                                                                                   if (
-                                                                                    valid20
+                                                                                    valid29
                                                                                   ) {
                                                                                     if (
-                                                                                      data54.scope !==
+                                                                                      data63.scope !==
                                                                                       undefined
                                                                                     ) {
-                                                                                      let data58 =
-                                                                                        data54.scope;
-                                                                                      const _errs117 =
+                                                                                      let data67 =
+                                                                                        data63.scope;
+                                                                                      const _errs141 =
                                                                                         errors;
                                                                                       if (!(
-                                                                                        data58 ===
+                                                                                        data67 ===
                                                                                           "document" ||
-                                                                                        data58 ===
+                                                                                        data67 ===
                                                                                           "attempt" ||
-                                                                                        data58 ===
+                                                                                        data67 ===
                                                                                           "worker"
                                                                                       )) {
                                                                                         validate43.errors =
@@ -17660,29 +18153,29 @@ function validate43(
                                                                                           ];
                                                                                         return false;
                                                                                       }
-                                                                                      var valid20 =
-                                                                                        _errs117 ===
+                                                                                      var valid29 =
+                                                                                        _errs141 ===
                                                                                         errors;
                                                                                     } else {
-                                                                                      var valid20 = true;
+                                                                                      var valid29 = true;
                                                                                     }
                                                                                     if (
-                                                                                      valid20
+                                                                                      valid29
                                                                                     ) {
                                                                                       if (
-                                                                                        data54.enforcement !==
+                                                                                        data63.enforcement !==
                                                                                         undefined
                                                                                       ) {
-                                                                                        let data59 =
-                                                                                          data54.enforcement;
-                                                                                        const _errs118 =
+                                                                                        let data68 =
+                                                                                          data63.enforcement;
+                                                                                        const _errs142 =
                                                                                           errors;
                                                                                         if (!(
-                                                                                          data59 ===
+                                                                                          data68 ===
                                                                                             "public-api" ||
-                                                                                          data59 ===
+                                                                                          data68 ===
                                                                                             "acquisition-owner" ||
-                                                                                          data59 ===
+                                                                                          data68 ===
                                                                                             "worker-isolation"
                                                                                         )) {
                                                                                           validate43.errors =
@@ -17716,34 +18209,34 @@ function validate43(
                                                                                             ];
                                                                                           return false;
                                                                                         }
-                                                                                        var valid20 =
-                                                                                          _errs118 ===
+                                                                                        var valid29 =
+                                                                                          _errs142 ===
                                                                                           errors;
                                                                                       } else {
-                                                                                        var valid20 = true;
+                                                                                        var valid29 = true;
                                                                                       }
                                                                                       if (
-                                                                                        valid20
+                                                                                        valid29
                                                                                       ) {
                                                                                         if (
-                                                                                          data54.enforcementTarget !==
+                                                                                          data63.enforcementTarget !==
                                                                                           undefined
                                                                                         ) {
-                                                                                          let data60 =
-                                                                                            data54.enforcementTarget;
-                                                                                          const _errs119 =
+                                                                                          let data69 =
+                                                                                            data63.enforcementTarget;
+                                                                                          const _errs143 =
                                                                                             errors;
                                                                                           if (
                                                                                             errors ===
-                                                                                            _errs119
+                                                                                            _errs143
                                                                                           ) {
                                                                                             if (
-                                                                                              typeof data60 ===
+                                                                                              typeof data69 ===
                                                                                               "string"
                                                                                             ) {
                                                                                               if (
                                                                                                 func2(
-                                                                                                  data60,
+                                                                                                  data69,
                                                                                                 ) >
                                                                                                 160
                                                                                               ) {
@@ -17771,7 +18264,7 @@ function validate43(
                                                                                               } else {
                                                                                                 if (
                                                                                                   func2(
-                                                                                                    data60,
+                                                                                                    data69,
                                                                                                   ) <
                                                                                                   1
                                                                                                 ) {
@@ -17822,11 +18315,11 @@ function validate43(
                                                                                               return false;
                                                                                             }
                                                                                           }
-                                                                                          var valid20 =
-                                                                                            _errs119 ===
+                                                                                          var valid29 =
+                                                                                            _errs143 ===
                                                                                             errors;
                                                                                         } else {
-                                                                                          var valid20 = true;
+                                                                                          var valid29 = true;
                                                                                         }
                                                                                       }
                                                                                     }
@@ -17858,11 +18351,11 @@ function validate43(
                                                                           return false;
                                                                         }
                                                                       }
-                                                                      var valid19 =
-                                                                        _errs109 ===
+                                                                      var valid28 =
+                                                                        _errs133 ===
                                                                         errors;
                                                                       if (
-                                                                        !valid19
+                                                                        !valid28
                                                                       ) {
                                                                         break;
                                                                       }
@@ -17890,11 +18383,11 @@ function validate43(
                                                                 return false;
                                                               }
                                                             }
-                                                            var valid15 =
-                                                              _errs107 ===
+                                                            var valid24 =
+                                                              _errs131 ===
                                                               errors;
                                                           } else {
-                                                            var valid15 = true;
+                                                            var valid24 = true;
                                                           }
                                                         }
                                                       }
@@ -17927,9 +18420,9 @@ function validate43(
                       return false;
                     }
                   }
-                  var valid0 = _errs7 === errors;
+                  var valid9 = _errs30 === errors;
                 } else {
-                  var valid0 = true;
+                  var valid9 = true;
                 }
               }
             }
@@ -17959,7 +18452,7 @@ validate43.evaluated = {
 };
 
 export const materialization = validate48;
-const schema151 = {
+const schema152 = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
   $id: "https://haddenindustries.com/ontology/contracts/v1/ontology-materialization-status.v1.schema.json",
   title: "Pending materialization response",
@@ -18329,7 +18822,7 @@ function validate48(
                               keyword: "enum",
                               params: {
                                 allowedValues:
-                                  schema151.properties.workState.enum,
+                                  schema152.properties.workState.enum,
                               },
                               message:
                                 "must be equal to one of the allowed values",
@@ -18372,7 +18865,7 @@ validate48.evaluated = {
 };
 
 export const refresh = validate49;
-const schema156 = {
+const schema157 = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
   $id: "https://haddenindustries.com/ontology/contracts/v1/ontology-refresh-result.v1.schema.json",
   title: "Refresh disposition or exact attempt",
@@ -19246,7 +19739,7 @@ validate50.evaluated = {
   dynamicItems: false,
 };
 
-const schema193 = {
+const schema194 = {
   type: "object",
   properties: {
     code: { $ref: "#/$defs/errorCode" },
@@ -20030,7 +20523,7 @@ function validate49(
                         keyword: "enum",
                         params: {
                           allowedValues:
-                            schema156.oneOf[1].properties.mode.enum,
+                            schema157.oneOf[1].properties.mode.enum,
                         },
                         message: "must be equal to one of the allowed values",
                       };
@@ -20238,7 +20731,7 @@ function validate49(
                                   keyword: "enum",
                                   params: {
                                     allowedValues:
-                                      schema156.oneOf[1].properties.workState
+                                      schema157.oneOf[1].properties.workState
                                         .enum,
                                   },
                                   message:
@@ -20604,7 +21097,7 @@ function validate49(
                           keyword: "enum",
                           params: {
                             allowedValues:
-                              schema156.oneOf[2].properties.mode.enum,
+                              schema157.oneOf[2].properties.mode.enum,
                           },
                           message: "must be equal to one of the allowed values",
                         };
@@ -20788,7 +21281,7 @@ function validate49(
                                   keyword: "enum",
                                   params: {
                                     allowedValues:
-                                      schema156.oneOf[2].properties.state.enum,
+                                      schema157.oneOf[2].properties.state.enum,
                                   },
                                   message:
                                     "must be equal to one of the allowed values",
@@ -20920,7 +21413,7 @@ function validate49(
                                         keyword: "enum",
                                         params: {
                                           allowedValues:
-                                            schema156.oneOf[2].properties
+                                            schema157.oneOf[2].properties
                                               .upstreamStatus.enum,
                                         },
                                         message:
@@ -20976,7 +21469,7 @@ function validate49(
                                             keyword: "enum",
                                             params: {
                                               allowedValues:
-                                                schema156.oneOf[2].properties
+                                                schema157.oneOf[2].properties
                                                   .discoveryState.enum,
                                             },
                                             message:
@@ -21462,7 +21955,7 @@ function validate49(
                             keyword: "enum",
                             params: {
                               allowedValues:
-                                schema156.oneOf[3].properties.mode.enum,
+                                schema157.oneOf[3].properties.mode.enum,
                             },
                             message:
                               "must be equal to one of the allowed values",
@@ -22134,7 +22627,7 @@ function validate49(
                               keyword: "enum",
                               params: {
                                 allowedValues:
-                                  schema156.oneOf[4].properties.mode.enum,
+                                  schema157.oneOf[4].properties.mode.enum,
                               },
                               message:
                                 "must be equal to one of the allowed values",
@@ -23055,7 +23548,7 @@ function validate49(
 validate49.evaluated = { dynamicProps: true, dynamicItems: false };
 
 export const error = validate59;
-const schema204 = {
+const schema205 = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
   $id: "https://haddenindustries.com/ontology/contracts/v1/ontology-materialization-error.v1.schema.json",
   title: "API error response",
@@ -23244,7 +23737,7 @@ validate60.evaluated = {
   dynamicItems: false,
 };
 
-const pattern150 = new RegExp("^[A-Za-z0-9_-]{1,128}$", "u");
+const pattern151 = new RegExp("^[A-Za-z0-9_-]{1,128}$", "u");
 
 function validate59(
   data,
@@ -23429,7 +23922,7 @@ function validate59(
                     const _errs11 = errors;
                     if (errors === _errs11) {
                       if (typeof data5 === "string") {
-                        if (!pattern150.test(data5)) {
+                        if (!pattern151.test(data5)) {
                           validate59.errors = [
                             {
                               instancePath: instancePath + "/requestId",
