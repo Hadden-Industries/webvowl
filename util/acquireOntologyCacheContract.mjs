@@ -6,9 +6,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // This immutable provider source revision owns these data. Never edit the acquired copies.
-export const PROVIDER_REVISION = "91e19452403824286173de00d7ee2bacc4e3c10d";
+export const PROVIDER_REVISION = "7aa4059c0748956ec6563cd9d816c622808c3c17";
 export const PROVIDER_BUNDLE =
-  "f36cbb0d2408aee779add78bd2d01aedc70a18b9bfc90d1933e95d0cbfb74f3c";
+  "a0b83cbd1a592f56700498e91b08e92ed09866a39375aa8c78ec42b9fb4ab5bc";
 const prefix = "validated-ontology-cache/contracts/";
 const destination = fileURLToPath(
   new URL("../src/ontology-loading/contracts/", import.meta.url),

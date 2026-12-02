@@ -3,7 +3,7 @@
   "kind": "contract-manifest",
   "contractId": "hadden-ontology-materialization-cache",
   "version": "1.0.0-draft.8",
-  "bundleSha256": "f36cbb0d2408aee779add78bd2d01aedc70a18b9bfc90d1933e95d0cbfb74f3c",
+  "bundleSha256": "a0b83cbd1a592f56700498e91b08e92ed09866a39375aa8c78ec42b9fb4ab5bc",
   "status": "DRAFT_UNPUBLISHED",
   "createdOn": "2026-12-02",
   "identityRule": "SHA256(UTF8(\"hadden-ontology-cache/contract-bundle/v1\\n\") || JCS({contractId,version,files})); the backslash-n denotes one LF byte.",
@@ -170,8 +170,8 @@
     },
     {
       "path": "protocol.v1.md",
-      "sha256": "4b66f68cfc1726043512a3dd2fa026b78adedf16424455645f59d0f1a89e5032",
-      "byteLength": 47748
+      "sha256": "b407eb97b683b8d9877585d6495c9852ee06f39df341bc86a43cdebc1e6868c6",
+      "byteLength": 47736
     },
     {
       "path": "requirements-verification.txt",
