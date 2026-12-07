@@ -29,7 +29,49 @@ function sourceBoundary(source, signal) {
   };
 }
 
-export async function buildCapturedVite(source, configuration, signal, build) {
+function outputObserver(observe, signal) {
+  const fileUrls = new Map();
+  return {
+    name: "webvowl-captured-output-references",
+    enforce: "pre",
+    renderStart() {
+      fileUrls.clear();
+    },
+    resolveFileUrl: {
+      order: "pre",
+      handler({ chunkId, fileName }) {
+        const targets = fileUrls.get(chunkId) ?? new Set();
+        targets.add(fileName);
+        fileUrls.set(chunkId, targets);
+        return null;
+      },
+    },
+    generateBundle: {
+      order: "post",
+      handler(_options, bundle) {
+        signal.throwIfAborted();
+        for (const entry of Object.values(bundle)) {
+          if (entry.type !== "chunk") continue;
+          observe(entry.fileName, entry.moduleIds, [
+            ...entry.imports,
+            ...entry.dynamicImports,
+            ...(entry.viteMetadata?.importedCss ?? []),
+            ...(entry.viteMetadata?.importedAssets ?? []),
+            ...(fileUrls.get(entry.preliminaryFileName) ?? []),
+          ]);
+        }
+      },
+    },
+  };
+}
+
+export async function buildCapturedVite(
+  source,
+  configuration,
+  signal,
+  build,
+  observe,
+) {
   const plugins = (configuration.plugins ?? []).flat(Infinity);
   const owners = plugins.filter(
     (plugin) => plugin?.name === "webvowl-generated-asset-cleanup",
@@ -52,11 +94,16 @@ export async function buildCapturedVite(source, configuration, signal, build) {
     root: resolve(source.directory, configuration.root ?? "."),
     mode: "production",
     configFile: false,
-    plugins: [sourceBoundary(source, signal), ...plugins],
+    plugins: [
+      sourceBoundary(source, signal),
+      ...(observe ? [outputObserver(observe, signal)] : []),
+      ...plugins,
+    ],
     worker: {
       ...worker,
       plugins: () => [
         sourceBoundary(source, signal),
+        ...(observe ? [outputObserver(observe, signal)] : []),
         ...(worker.plugins?.() ?? []),
       ],
     },

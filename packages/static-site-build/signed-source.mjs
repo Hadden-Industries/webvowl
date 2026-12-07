@@ -1,7 +1,14 @@
 import { Buffer } from "node:buffer";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir, readdir, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readdir,
+  realpath,
+  writeFile,
+} from "node:fs/promises";
 import { isAbsolute, join, parse } from "node:path";
 import process from "node:process";
 import { promisify, TextDecoder } from "node:util";
@@ -360,6 +367,47 @@ async function locateGitDirectory(git, repository) {
       await git(["rev-parse", "--resolve-git-dir", repository])
     ).trimEnd();
   }
+}
+
+/** Locate the object store and every existing checkout that uses it. */
+export async function protectedSourceLocations({ repository, gitExecutable }) {
+  if (!isAbsolute(repository) || !isAbsolute(gitExecutable)) {
+    throw new Error("Provide absolute Git source and executable paths.");
+  }
+  const source = await realpath(repository);
+  const git = async (args) =>
+    (
+      await execFileAsync(gitExecutable, args, {
+        cwd: source,
+        env: gitEnvironment(),
+        windowsHide: true,
+      })
+    ).stdout;
+  const directory = await locateGitDirectory(git, source);
+  const args = [`--git-dir=${directory}`, "--no-replace-objects"];
+  const commonDirectory = (
+    await git([
+      ...args,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-common-dir",
+    ])
+  ).trim();
+  const listing = await git([...args, "worktree", "list", "--porcelain", "-z"]);
+  const locations = new Set([
+    source,
+    await realpath(directory),
+    await realpath(commonDirectory),
+  ]);
+  for (const record of listing.split("\0")) {
+    if (!record.startsWith("worktree ")) continue;
+    try {
+      locations.add(await realpath(record.slice("worktree ".length)));
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  return locations;
 }
 
 /**

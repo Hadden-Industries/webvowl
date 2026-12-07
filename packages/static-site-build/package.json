@@ -4,6 +4,12 @@
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
+  "dependencies": {
+    "ajv": "8.20.0"
+  },
+  "bundleDependencies": [
+    "ajv"
+  ],
   "exports": "./index.mjs",
   "bin": {
     "build-static-site": "./cli.mjs"
@@ -12,7 +18,8 @@
     "candidate-files.mjs",
     "cli.mjs",
     "index.mjs",
-    "signed-source.mjs"
+    "signed-source.mjs",
+    "tool-profile.mjs"
   ],
   "engines": {
     "node": ">=26.14.0"

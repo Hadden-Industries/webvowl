@@ -13,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join, relative, sep } from "node:path";
+import { delimiter, dirname, join, relative, sep } from "node:path";
 import process from "node:process";
 import test from "node:test";
 
@@ -116,7 +116,25 @@ async function fixture(t) {
     "release-evidence.schema.json",
     "release-manifest.schema.json",
   ]) {
-    const bytes = JSON.stringify({ type: "object", title: name }) + "\n";
+    const schema = { type: "object", title: name };
+    if (name === "release-manifest.schema.json") {
+      schema.required = ["files"];
+      schema.properties = {
+        files: {
+          type: "array",
+          items: {
+            type: "object",
+            required: [
+              "contentType",
+              "contentEncoding",
+              "contentDisposition",
+              "cacheClass",
+            ],
+          },
+        },
+      };
+    }
+    const bytes = JSON.stringify(schema) + "\n";
     await writeFile(join(contract, name), bytes);
     schemas[name] = digest(bytes);
   }
@@ -132,6 +150,19 @@ async function fixture(t) {
       schemas,
     }) + "\n";
   await writeFile(join(contract, "contract.json"), descriptor);
+  const recipeDriver = join(scratch, "fixture-recipe.mjs");
+  const recipe = `
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+export function createDriver(request) {
+  return (${driver.toString()})(request.fixtureOptions);
+}
+`;
+  await writeFile(recipeDriver, recipe);
   return {
     candidateParent,
     contract: { directory: contract, sha256: digest(descriptor) },
@@ -139,7 +170,8 @@ async function fixture(t) {
     policyRevision: "fixture-v1",
     sourceRepository: "https://example.test/selected-site",
     sourceReviewSha256: digest("reviewed fixture"),
-    recipeSha256: digest("recipe fixture"),
+    recipeDriver,
+    recipeSha256: digest(recipe),
     builderId: "fixture-builder",
     buildType: "https://example.test/build/v1",
     requiredChecks: ["fixture-viewer"],
@@ -163,7 +195,12 @@ async function fixture(t) {
   };
 }
 
-function driver({ fail = false, changeAfterCheck = false } = {}) {
+function driver({
+  fail = false,
+  changeAfterCheck = false,
+  lateRecipeWrite = false,
+  invalidMetadata = false,
+} = {}) {
   let publicRoot;
   return {
     async runRecipe(job) {
@@ -174,7 +211,7 @@ function driver({ fail = false, changeAfterCheck = false } = {}) {
         {
           path: "index.html",
           contentType: "text/html; charset=utf-8",
-          contentEncoding: null,
+          contentEncoding: invalidMetadata ? undefined : null,
           contentDisposition: "inline",
           cacheClass: "revalidate",
           references: [],
@@ -202,8 +239,13 @@ function driver({ fail = false, changeAfterCheck = false } = {}) {
     }) {
       assert.equal(digest(await readFile(manifestPath)), manifestSha256);
       assert.equal(digest(await readFile(evidencePath)), evidenceSha256);
-      if (changeAfterCheck)
+      if (lateRecipeWrite)
         await writeFile(join(publicRoot, "index.html"), "changed");
+      if (changeAfterCheck)
+        await writeFile(
+          join(dirname(manifestPath), "dist", "index.html"),
+          "changed",
+        );
       // Only a test of the issuer interface. The publication verifier will reject it.
       return Buffer.from('{"syntheticTestOnly":true}\n');
     },
@@ -213,8 +255,8 @@ function driver({ fail = false, changeAfterCheck = false } = {}) {
 test("one signed local commit produces the same sealed public bytes in concurrent attempts", async (t) => {
   const request = await fixture(t);
   const [first, second] = await Promise.all([
-    buildStaticSite(request, driver()),
-    buildStaticSite(request, driver()),
+    buildStaticSite(request),
+    buildStaticSite({ ...request, fixtureOptions: { lateRecipeWrite: true } }),
   ]);
   assert.notEqual(first.candidateRoot, second.candidateRoot);
   assert.equal(first.manifestSha256, second.manifestSha256);
@@ -258,7 +300,7 @@ test("one signed local commit produces the same sealed public bytes in concurren
 
 test("refusing the signer, verdict or exact bytes preserves the previous candidate", async (t) => {
   const request = await fixture(t);
-  const previous = await buildStaticSite(request, driver());
+  const previous = await buildStaticSite(request);
   const wrongSigner = {
     ...request,
     source: {
@@ -266,13 +308,17 @@ test("refusing the signer, verdict or exact bytes preserves the previous candida
       sourceSigners: ["SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],
     },
   };
-  await assert.rejects(() => buildStaticSite(wrongSigner, driver()), /sign/i);
+  await assert.rejects(() => buildStaticSite(wrongSigner), /sign/i);
   await assert.rejects(
-    () => buildStaticSite(request, driver({ fail: true })),
+    () => buildStaticSite({ ...request, fixtureOptions: { fail: true } }),
     /product check refused/u,
   );
   await assert.rejects(
-    () => buildStaticSite(request, driver({ changeAfterCheck: true })),
+    () =>
+      buildStaticSite({
+        ...request,
+        fixtureOptions: { changeAfterCheck: true },
+      }),
     /Candidate bytes changed/u,
   );
   assert.equal((await readdir(request.candidateParent)).length, 1);
@@ -280,4 +326,35 @@ test("refusing the signer, verdict or exact bytes preserves the previous candida
     await readFile(join(previous.candidateRoot, "dist", "index.html"), "utf8"),
     "selected source",
   );
+});
+
+test("the public build entry refuses an unapproved driver, malformed manifest, and source checkout destination", async (t) => {
+  const request = await fixture(t);
+  await assert.rejects(
+    () => buildStaticSite({ ...request, recipeSha256: digest("stale driver") }),
+    /driver differs/u,
+  );
+  await assert.rejects(
+    () =>
+      buildStaticSite({
+        ...request,
+        fixtureOptions: { invalidMetadata: true },
+      }),
+    /release-manifest.*required property/u,
+  );
+  const inside = join(request.source.repository, "local-candidates");
+  await mkdir(inside);
+  await assert.rejects(
+    () =>
+      buildStaticSite({
+        ...request,
+        candidateParent: inside,
+        source: {
+          ...request.source,
+          repository: join(request.source.repository, ".git"),
+        },
+      }),
+    /outside the source checkout/u,
+  );
+  assert.deepEqual(await readdir(inside), []);
 });

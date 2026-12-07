@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants, realpathSync } from "node:fs";
+import { constants, readFileSync, realpathSync } from "node:fs";
 import {
   copyFile,
   mkdir,
@@ -112,9 +112,90 @@ function capturedSource(root, captured) {
     verifyCopy,
     verifyCompilerAsset(path, bytes) {
       const actual = assertCompilerInput(path);
-      if (actual) verifyCopy(actual, bytes);
+      if (!actual) return;
+      if (files.has(relativeName(actual))) {
+        verifyCopy(actual, bytes);
+      } else if (
+        !actual.startsWith(installed + sep) ||
+        hash(readFileSync(actual)) !== hash(bytes)
+      ) {
+        throw new Error(
+          `Compiler asset differs from the staged dependency: ${path}`,
+        );
+      }
     },
   };
+}
+
+function addPublicUrl(references, host, value) {
+  if (!value || value.startsWith("#")) return;
+  const origin = "https://webvowl.invalid";
+  const url = new URL(value, `${origin}/${host}`);
+  if (url.origin === origin)
+    references.add(decodeURIComponent(url.pathname.slice(1)));
+}
+
+async function publicReferences(root, output, paths, chunks, require) {
+  const members = new Set(paths);
+  for (const required of ["index.html", "data/new_ontology.json"]) {
+    if (!members.has(required)) {
+      throw new Error(`Missing required WebVOWL output: ${required}`);
+    }
+  }
+  const { Config, Parser } = await import(
+    pathToFileURL(require.resolve("html-validate")).href
+  );
+  const parser = new Parser(await Config.defaultConfig().resolve());
+  const references = new Map(paths.map((path) => [path, new Set()]));
+  const loader = join(root, "src", "app", "js", "loadingModule.js");
+  let hasLoader = false;
+  for (const [path, { moduleIds, targets }] of chunks) {
+    // Vite may discard workers whose parent module was tree-shaken.
+    if (!members.has(path)) continue;
+    const edges = references.get(path);
+    for (const target of targets) {
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/iu.test(target)) continue;
+      edges.add(target);
+    }
+    if (moduleIds.some((id) => resolve(id) === loader)) {
+      hasLoader = true;
+      edges.add("data/new_ontology.json");
+      for (const member of members) {
+        if (/^data\/[^/]+\.json$/u.test(member) && member !== path)
+          edges.add(member);
+      }
+    }
+  }
+  if (!hasLoader) references.get("index.html").add("data/new_ontology.json");
+  for (const [path, edges] of references) {
+    if (path.endsWith(".html")) {
+      const dom = parser.parseHtml(await readFile(join(output, path), "utf8"));
+      for (const element of dom.querySelectorAll(
+        "[src], link[href], a[href]",
+      )) {
+        addPublicUrl(edges, path, element.getAttributeValue("src"));
+        addPublicUrl(edges, path, element.getAttributeValue("href"));
+      }
+    } else if (path.endsWith(".css")) {
+      const css = await readFile(join(output, path), "utf8");
+      for (const match of css.matchAll(
+        /url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)]*))\s*\)/giu,
+      )) {
+        addPublicUrl(edges, path, match[1] ?? match[2] ?? match[3]);
+      }
+    }
+    edges.delete(path);
+    for (const target of edges) {
+      if (!members.has(target)) {
+        throw new Error(
+          `WebVOWL output ${path} references missing member ${target}`,
+        );
+      }
+    }
+  }
+  return Object.fromEntries(
+    [...references].map(([path, edges]) => [path, [...edges].sort()]),
+  );
 }
 
 async function compile(requestPath) {
@@ -149,11 +230,15 @@ async function compile(requestPath) {
       "The captured Vite configuration must load the generated asset owner.",
     );
   }
+  const chunks = new Map();
   const completedOutput = await compileModule.buildCapturedVite(
     source,
     loaded.config,
     signal,
     build,
+    (path, moduleIds, targets) => {
+      chunks.set(path, { moduleIds, targets });
+    },
   );
   const { manifestSha256 } = completedOutput();
   const { GENERATED_ASSET_MANIFEST, verifyGeneratedAssetManifest } =
@@ -186,6 +271,13 @@ async function compile(requestPath) {
       ownershipManifestSha256: manifestSha256,
       hashes: manifest.hashes,
       paths: manifest.files,
+      references: await publicReferences(
+        root,
+        output,
+        manifest.files,
+        chunks,
+        require,
+      ),
     }) + "\n",
     { flag: "wx" },
   );
@@ -198,11 +290,21 @@ function contentType(path) {
 }
 
 /** Drive the captured WebVOWL Vite build inside the shared producer workspace. */
-export function createDriver(request) {
+export function createDriver(request, tools) {
   const profile = request.profile;
   const node = pinnedPath(profile, "node");
   const npm = pinnedPath(profile, "npm-cli");
-  const attestor = pinnedPath(profile, "release-attestor");
+  const npmInstallation = profile.inputs.find(
+    (entry) => entry.id === "npm-installation",
+  );
+  if (
+    npmInstallation?.kind !== "directory" ||
+    !/^[0-9a-f]{64}$/u.test(npmInstallation.sha256) ||
+    resolve(npm) !==
+      resolve(pinnedPath(profile, "npm-installation"), "bin", "npm-cli.js")
+  ) {
+    throw new Error("The profile must pin the selected npm installation.");
+  }
   if (
     resolve(pinnedPath(profile, "webvowl-vite-compiler")) !==
     fileURLToPath(new URL("capturedViteBuild.mjs", import.meta.url))
@@ -262,10 +364,7 @@ export function createDriver(request) {
         contentEncoding: null,
         contentDisposition: "inline",
         cacheClass: "revalidate",
-        references:
-          path === "index.html"
-            ? output.paths.filter((name) => name !== "index.html")
-            : [],
+        references: output.references[path],
       }));
     },
     async qualify(job) {
@@ -302,26 +401,7 @@ export function createDriver(request) {
         },
       ];
     },
-    async attest(job) {
-      const { stdout } = await execute(
-        node,
-        [
-          attestor,
-          "--manifest",
-          job.manifestPath,
-          "--evidence",
-          job.evidencePath,
-        ],
-        {
-          encoding: "buffer",
-          signal: job.signal,
-          windowsHide: true,
-          cwd: dirname(attestor),
-          maxBuffer: 8 * 1024 * 1024,
-        },
-      );
-      return stdout;
-    },
+    attest: tools.attest,
   };
 }
 

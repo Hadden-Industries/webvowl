@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import {
@@ -12,13 +13,24 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+
+import Ajv2020 from "ajv/dist/2020.js";
 
 import { inventoryPublicFiles } from "./candidate-files.mjs";
-import { materializeSignedSource } from "./signed-source.mjs";
+import {
+  materializeSignedSource,
+  protectedSourceLocations,
+} from "./signed-source.mjs";
+import { toolDirectorySha256 } from "./tool-profile.mjs";
+
+export { toolDirectorySha256 } from "./tool-profile.mjs";
 
 const digestPattern = /^[0-9a-f]{64}$/u;
+const execute = promisify(execFile);
 const schemaNames = [
   "product-receipt.schema.json",
   "release-evidence.schema.json",
@@ -30,6 +42,7 @@ const runnerMembers = [
   "index.mjs",
   "package.json",
   "signed-source.mjs",
+  "tool-profile.mjs",
 ];
 
 function digest(bytes) {
@@ -98,12 +111,30 @@ async function verifyContract(contract) {
       "The release contract does not describe the supported schemas.",
     );
   }
+  const validator = new Ajv2020();
+  const schemas = new Map();
   for (const name of schemaNames) {
     const schema = join(contract.directory, name);
     await regularPath(schema);
-    if ((await fileDigest(schema)) !== manifest.schemas[name]) {
+    const schemaBytes = await readFile(schema);
+    if (digest(schemaBytes) !== manifest.schemas[name]) {
       throw new Error(`Contract schema changed: ${name}`);
     }
+    schemas.set(
+      name,
+      validator.compile(JSON.parse(schemaBytes.toString("utf8"))),
+    );
+  }
+  return schemas;
+}
+
+function verifyDocument(schemas, name, bytes) {
+  const check = schemas.get(name);
+  if (!check(JSON.parse(bytes.toString("utf8")))) {
+    const error = check.errors[0];
+    throw new Error(
+      `${name} refused ${error.instancePath || "/"}: ${error.message}`,
+    );
   }
 }
 
@@ -123,8 +154,16 @@ async function verifyProfile(profile) {
     }
     // Installed tool binaries may share bytes by hard link. Their exact
     // hashes are pinned, while captured public files own independent bytes.
-    await regularPath(input.path, { allowHardlinks: true });
-    const sha256 = await fileDigest(input.path);
+    let sha256;
+    if (input.kind === "directory") {
+      sha256 = await toolDirectorySha256(input.path);
+    } else {
+      if (input.kind !== undefined && input.kind !== "file") {
+        throw new Error(`Unknown build input kind: ${input.id}`);
+      }
+      await regularPath(input.path, { allowHardlinks: true });
+      sha256 = await fileDigest(input.path);
+    }
     if (sha256 !== input.sha256) {
       throw new Error(`Build input differs from its pin: ${input.id}`);
     }
@@ -232,35 +271,109 @@ async function removeAttempt(parent, attempt, identity) {
   await rm(attempt, { recursive: true, force: false });
 }
 
+async function loadDriver(request) {
+  const file = request.recipeDriver;
+  await regularPath(file, { allowHardlinks: true });
+  if ((await fileDigest(file)) !== request.recipeSha256) {
+    throw new Error("The driver differs from the approved recipe identity.");
+  }
+  const url = pathToFileURL(file);
+  url.searchParams.set("sha256", request.recipeSha256);
+  const module = await import(url);
+  if (typeof module.createDriver !== "function") {
+    throw new Error("The approved module does not export createDriver.");
+  }
+  return module.createDriver(request, {
+    attest: (job) => attestWithApprovedTool(request.profile, job),
+  });
+}
+
+async function attestWithApprovedTool(profile, job) {
+  const node = profile.inputs.find(({ id }) => id === "node");
+  const signer = profile.inputs.find(({ id }) => id === "release-attestor");
+  if (
+    !node ||
+    !signer ||
+    node.kind === "directory" ||
+    signer.kind === "directory"
+  ) {
+    throw new Error(
+      "The controller must pin the Node executable and detached attestation tool.",
+    );
+  }
+  const { stdout } = await execute(
+    node.path,
+    [
+      signer.path,
+      "--manifest",
+      job.manifestPath,
+      "--evidence",
+      job.evidencePath,
+    ],
+    {
+      encoding: "buffer",
+      signal: job.signal,
+      windowsHide: true,
+      cwd: dirname(signer.path),
+      maxBuffer: 8 * 1024 * 1024,
+    },
+  );
+  return stdout;
+}
+
+async function freezeOutput(recipeRoot, publicRoot, declarations, files) {
+  for (const { path } of files) {
+    const destination = join(publicRoot, path);
+    await mkdir(dirname(destination), { recursive: true });
+    await copyFile(
+      join(recipeRoot, path),
+      destination,
+      constants.COPYFILE_EXCL,
+    );
+  }
+  const frozen = await inventoryPublicFiles(publicRoot, declarations);
+  if (!documentBytes(files).equals(documentBytes(frozen))) {
+    throw new Error(
+      "The recipe output changed while the verified snapshot was copied.",
+    );
+  }
+}
+
 /**
  * An installed driver runs one site recipe, qualifies its public output, and
  * obtains detached attestation from an issuer outside the recipe process.
  * The candidate is discoverable only after its complete directory is sealed.
  */
-export async function buildStaticSite(request, driver, { signal } = {}) {
+export async function buildStaticSite(request, { signal } = {}) {
   requireReleaseIdentity(request);
   signal?.throwIfAborted();
   await regularPath(request.candidateParent, { directory: true });
   const parent = resolve(request.candidateParent);
-  if (enclosedBy(resolve(request.source.repository), parent)) {
+  const protectedLocations = await protectedSourceLocations(request.source);
+  if (
+    [...protectedLocations].some((location) => enclosedBy(location, parent))
+  ) {
     throw new Error(
       "The candidate parent must be outside the source checkout.",
     );
   }
-  await verifyContract(request.contract);
+  const schemas = await verifyContract(request.contract);
   const tooling = await verifyProfile(request.profile);
+  const driver = await loadDriver(request);
   const runnerSha256 = await runnerDigest();
   const attempt = await mkdtemp(join(parent, ".static-site-build-"));
   const identity = await regularPath(attempt, { directory: true });
   const sourceRoot = join(attempt, "source");
   const privateRoot = join(attempt, "private");
   const pending = join(attempt, "candidate");
+  const recipeRoot = join(attempt, "recipe-output");
   const publicRoot = join(pending, "dist");
   const candidateRoot = join(parent, `candidate-${randomUUID()}`);
   let sealed;
   try {
     await mkdir(sourceRoot);
     await mkdir(privateRoot);
+    await mkdir(recipeRoot);
     await mkdir(pending);
     await mkdir(publicRoot);
     const source = await materializeSignedSource(request.source, sourceRoot);
@@ -276,7 +389,7 @@ export async function buildStaticSite(request, driver, { signal } = {}) {
     );
     const job = {
       sourceRoot,
-      publicRoot,
+      publicRoot: recipeRoot,
       privateRoot,
       source,
       profile: request.profile,
@@ -284,13 +397,14 @@ export async function buildStaticSite(request, driver, { signal } = {}) {
     };
     const declarations = await driver.runRecipe(job);
     signal?.throwIfAborted();
-    const files = await inventoryPublicFiles(publicRoot, declarations);
+    const files = await inventoryPublicFiles(recipeRoot, declarations);
     const manifestBytes = documentBytes({
       schemaVersion: 1,
       siteId: request.siteId,
       files,
     });
     const manifestSha256 = digest(manifestBytes);
+    verifyDocument(schemas, "release-manifest.schema.json", manifestBytes);
     const manifestPath = join(pending, "release-manifest.json");
     const evidencePath = join(pending, "release-evidence.json");
     const productEvidence = join(pending, "product-evidence");
@@ -320,6 +434,11 @@ export async function buildStaticSite(request, driver, { signal } = {}) {
       buildInputsSha256,
       checks,
     });
+    verifyDocument(schemas, "release-evidence.schema.json", evidenceBytes);
+    for (const bytes of receipts.values()) {
+      verifyDocument(schemas, "product-receipt.schema.json", bytes);
+    }
+    await freezeOutput(recipeRoot, publicRoot, declarations, files);
     await writeFile(manifestPath, manifestBytes, { flag: "wx" });
     await writeFile(evidencePath, evidenceBytes, { flag: "wx" });
     if (receipts.size) {
@@ -360,6 +479,9 @@ export async function buildStaticSite(request, driver, { signal } = {}) {
       }
     }
     await verifyProfile(request.profile);
+    if ((await fileDigest(request.recipeDriver)) !== request.recipeSha256) {
+      throw new Error("The pinned recipe driver changed during production.");
+    }
     for (const [extension, inventory] of [
       [".json", receipts],
       [".native", nativeReceipts],
@@ -394,8 +516,22 @@ export async function buildStaticSite(request, driver, { signal } = {}) {
     signal?.throwIfAborted();
     await rename(pending, candidateRoot);
     sealed = { candidateRoot, manifestSha256, sourceCommit: source.commit };
-  } finally {
+  } catch (error) {
+    try {
+      await removeAttempt(parent, attempt, identity);
+    } catch (cleanup) {
+      throw new AggregateError(
+        [error, cleanup],
+        "Build failed and its attempt remains for cleanup.",
+        { cause: cleanup },
+      );
+    }
+    throw error;
+  }
+  try {
     await removeAttempt(parent, attempt, identity);
+  } catch {
+    return { ...sealed, scratchCleanupPending: attempt };
   }
   return sealed;
 }

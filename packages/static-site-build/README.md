@@ -13,3 +13,6 @@ Keep the candidate available until the packaging and publication consumers have 
 The WebVOWL driver uses its committed Vite configuration and generated-asset verifier.
 It installs the selected commit's dependencies in the private source capture and checks the application and worker inputs there.
 The production controller supplies the pinned Node, npm, Vite compiler adapter, AWS handoff contract, and independent attestation operation.
+
+Prepare the package with a frozen `npm ci --ignore-scripts` before packing.
+The packed tool carries the schema validator and its locked runtime dependencies.
