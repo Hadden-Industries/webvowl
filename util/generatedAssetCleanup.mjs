@@ -27,10 +27,7 @@ import {
 export const GENERATED_ASSET_MANIFEST = ".vite/webvowl-generated-assets.json";
 const legacyManifestName = ".vite/webvowl-generated-js.json";
 const buildAttemptName = ".vite/webvowl-build-attempt";
-const productionReleaseName = ".vite/webvowl-production-release.json";
-const productionReceiptVersion = 5;
-export const PRODUCTION_BUILD_REQUIRED =
-  "Verified production build required. Run npm run build from a clean source commit or with an approved source measurement.";
+const legacyReleaseName = ".vite/webvowl-production-release.json";
 export const GENERATED_ASSET_CLEANUP_PLUGIN = "webvowl-generated-asset-cleanup";
 const legacyJavaScript = /^(?:js|assets)\/[A-Za-z0-9._~-]+\.js$/u;
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -41,35 +38,6 @@ const validBuildAttempt = (value) =>
   /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(
     value,
   );
-
-function productionReceipt(bytes) {
-  if (!bytes) return undefined;
-  let receipt;
-  try {
-    receipt = JSON.parse(bytes);
-  } catch {
-    return undefined;
-  }
-  const version = receipt?.schemaVersion;
-  const clean = receipt?.sourceInputSha256 === undefined;
-  const measured = validHash(receipt?.sourceInputSha256);
-  // Older receipts retain ownership of their control file during rebuild.
-  const recognized =
-    (version === 1 && clean) ||
-    (version === 2 && measured) ||
-    ((version === 3 || version === 4) && (clean || measured)) ||
-    (version === productionReceiptVersion &&
-      (clean || measured) &&
-      validHash(receipt.compilerInputSha256));
-  return recognized &&
-    receipt.mode === "production" &&
-    validBuildAttempt(receipt.buildAttempt) &&
-    validHash(receipt.manifestSha256) &&
-    typeof receipt.sourceRevision === "string" &&
-    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(receipt.sourceRevision)
-    ? receipt
-    : undefined;
-}
 
 function outputPath(name) {
   if (
@@ -161,10 +129,13 @@ function ensureControlDirectory(outputDirectory, name) {
   }
 }
 
-function writeBuildControl(outputDirectory, name, bytes) {
+function writeBuildAttempt(outputDirectory, bytes) {
+  const name = buildAttemptName;
   if (!info(outputDirectory)) mkdirSync(outputDirectory);
   ensureControlDirectory(outputDirectory, name);
-  assertOwnedBuildControl(outputDirectory, name);
+  const existing = control(outputDirectory, name);
+  if (existing && !validBuildAttempt(existing.toString()))
+    throw new Error(`Refusing to overwrite unrelated build control: ${name}`);
   const temporaryPath = join(outputDirectory, `${name}.${randomUUID()}.tmp`);
   const descriptor = openSync(temporaryPath, "wx");
   try {
@@ -177,17 +148,6 @@ function writeBuildControl(outputDirectory, name, bytes) {
   } finally {
     if (info(temporaryPath)) unlinkSync(temporaryPath);
   }
-}
-
-function assertOwnedBuildControl(outputDirectory, name) {
-  const existing = control(outputDirectory, name);
-  if (
-    existing &&
-    !(name === buildAttemptName
-      ? validBuildAttempt(existing.toString())
-      : productionReceipt(existing))
-  )
-    throw new Error(`Refusing to overwrite unrelated build control: ${name}`);
 }
 
 // Probe existing entries read-only: filesystem case rules need not match the OS.
@@ -245,8 +205,10 @@ function parseManifest(bytes, identity) {
 }
 
 /** The current manifest is authoritative for every generated type, not just JavaScript. */
-export function verifyGeneratedAssetManifest(outputDirectory) {
-  const bytes = control(outputDirectory, GENERATED_ASSET_MANIFEST);
+export function verifyGeneratedAssetManifest(
+  outputDirectory,
+  bytes = control(outputDirectory, GENERATED_ASSET_MANIFEST),
+) {
   if (!bytes) throw new Error("Missing generated asset ownership");
   const manifest = parseManifest(bytes, pathIdentity(outputDirectory));
   for (const name of manifest.files) {
@@ -289,50 +251,6 @@ function requirePublicReleasePaths(files) {
   }
 }
 
-/** Read the output controls. The release consumer checks the source separately. */
-export function readProductionOutput(repository) {
-  const root = realpathSync(repository);
-  const outputDirectory = join(root, "deploy");
-  const receiptBytes = control(outputDirectory, productionReleaseName);
-  const attempt = control(outputDirectory, buildAttemptName);
-  const manifestBytes = control(outputDirectory, GENERATED_ASSET_MANIFEST);
-  if (!receiptBytes || !attempt || !manifestBytes || gitRoot(root) !== root)
-    throw new Error(PRODUCTION_BUILD_REQUIRED);
-  const receipt = productionReceipt(receiptBytes);
-  const manifestSha256 = sha256(manifestBytes);
-  if (
-    receipt?.schemaVersion !== productionReceiptVersion ||
-    receipt.buildAttempt !== attempt.toString() ||
-    receipt.manifestSha256 !== manifestSha256
-  )
-    throw new Error(PRODUCTION_BUILD_REQUIRED);
-  const manifest = parseManifest(manifestBytes, pathIdentity(outputDirectory));
-  requirePublicReleasePaths(manifest.files);
-  function assertCurrent() {
-    if (
-      !receiptBytes.equals(
-        control(outputDirectory, productionReleaseName) ?? Buffer.alloc(0),
-      ) ||
-      !manifestBytes.equals(
-        control(outputDirectory, GENERATED_ASSET_MANIFEST) ?? Buffer.alloc(0),
-      ) ||
-      !attempt.equals(
-        control(outputDirectory, buildAttemptName) ?? Buffer.alloc(0),
-      )
-    )
-      throw new Error(`Source or build changed. ${PRODUCTION_BUILD_REQUIRED}`);
-  }
-  return {
-    outputDirectory,
-    manifest,
-    sourceRevision: receipt.sourceRevision,
-    sourceInputSha256: receipt.sourceInputSha256,
-    compilerInputSha256: receipt.compilerInputSha256,
-    manifestSha256,
-    assertCurrent,
-  };
-}
-
 /**
  * Own only bundler emissions and explicitly recorded copy writes. Prune unchanged
  * obsolete files after writers succeed; never discover ownership by scanning output.
@@ -364,7 +282,7 @@ export function createGeneratedAssetCleanupPlugin({
       manifestName,
       legacyManifestName,
       buildAttemptName,
-      productionReleaseName,
+      legacyReleaseName,
     ].some(
       (metadata) =>
         candidate === metadata.toLowerCase() ||
@@ -441,10 +359,9 @@ export function createGeneratedAssetCleanupPlugin({
             !current?.equals(completedManifestBytes)
           )
             throw new Error(
-              "Generated asset ownership changed before production receipt publication",
+              "Generated asset ownership changed before the captured output check",
             );
           requirePublicReleasePaths(parseManifest(current, identity).files);
-          assertOwnedBuildControl(outputDirectory, productionReleaseName);
           return { buildAttempt, manifestSha256: sha256(current) };
         };
       },
@@ -502,11 +419,9 @@ export function createGeneratedAssetCleanupPlugin({
         const ordinaryOutput =
           repository && outputDirectory === join(repository, "deploy");
         if (ordinaryOutput || control(outputDirectory, buildAttemptName)) {
-          assertOwnedBuildControl(outputDirectory, productionReleaseName);
           // An attempt stays distinct even when two builds produce identical manifests.
-          // A competing or failed build cannot resume the old production receipt.
           buildAttempt = randomUUID();
-          writeBuildControl(outputDirectory, buildAttemptName, buildAttempt);
+          writeBuildAttempt(outputDirectory, buildAttempt);
         }
       }
       identity = pathIdentity(outputDirectory);

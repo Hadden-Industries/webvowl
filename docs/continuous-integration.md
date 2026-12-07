@@ -75,13 +75,13 @@ From outside the checkout, run `npm --prefix <absolute-repository-root> run chec
 | Verify corpus bytes and locators      | `npm run check:corpus-storage`  |
 
 The JSON job runs on the policy-selected Ubuntu runner and Windows 2025.
-It runs the focused probes, builds with `npm run build:bundle`, then invokes [the post-build verifier](../util/verifyGeneratedRepositoryJson.mjs).
+It runs the focused probes, builds with `npm run build:local`, then invokes [the post-build verifier](../util/verifyGeneratedRepositoryJson.mjs).
 Run those steps from the repository root to reproduce the JSON job locally.
 
 ```sh
 npm run test:json
-npm run build:bundle
-node util/verifyGeneratedRepositoryJson.mjs
+npm run build:local
+node util/verifyGeneratedRepositoryJson.mjs --public-root deploy --vite-manifest deploy/.vite/webvowl-generated-assets.json
 ```
 
 The verifier uses one JSON Quality session to check owned physical files and bundled JSON, require the generated data and Vite asset manifest under `deploy/`, and confirm that the check observes each bundled JSON path in the storage inventory exactly once.
@@ -98,7 +98,7 @@ The [npm lockfile](../package-lock.json) selects the JSON Quality version and it
 The [schema-4 policy](../.json-quality.json) uses `allowSourceRewrites` for write protection, `excludeUntrackedSources` for external installations and named local state, and `nfcExemptStringValues` for exact string exemptions.
 Tracked files remain in scope, including `.mcp.json`.
 Owned generated files are checked when present.
-`npm run check:json -- --require-generated` also requires the generated outputs.
+Use the explicit post-build verifier above to require generated outputs.
 
 Expected-negative fixtures retain their byte identities and exact diagnostics.
 Canonical JSON follows its producer's compact presentation, while protected bundles, archives, evidence, deployment outputs, and npm locks are repaired through their owners.
@@ -137,35 +137,30 @@ Missing, invalid, or expired evidence triggers fresh checks.
 
 The reuse result records the originating PR run and attempt, tested commit, receipt artifact ID, and GitHub-reported receipt artifact digest.
 That digest identifies the retained CI evidence artifact.
-The [release ZIP](../README.md#create-a-production-zip) has its own verification.
+The [release ZIP](../README.md#build-and-package-a-release) has its own verification.
 Packaging stages the verified production files and independently checks the ZIP member paths and decompressed bytes before publishing the archive locally.
 
 ## Verify the WebVOWL mirror
 
-For an authorized release that includes a new build, `npm run deploy` runs `predeploy`, which invokes `npm run build`, before the Python wrapper.
-Use a clean source commit or, for an intended working-tree rebuild, supply the exact approved `WEBVOWL_APPROVED_SOURCE_SHA256` to that command for its build step.
-Follow the [command-local approval pattern](../README.md#package-an-approved-working-tree).
+Run the shared publisher from the prepared Amazon AWS checkout with the authorized WebVOWL site registration and publication settings.
+Pass the finished candidate and the digests from its trusted build result.
+The publisher independently admits the release and applies the registered WebVOWL mirror policy.
+For a registered SSH builder, use the authorized publish command with the independent signer list.
 
-To deploy an already verified build with authorization, invoke [`util/upload_to_s3.py`](../util/upload_to_s3.py) directly with the prepared deployment Python interpreter.
-The wrapper checks the on-disk build against the current source inputs and stages its public files for the `s3://haddenindustries-com-static-assets/webvowl/` mirror, including deletion of remote-only keys in that prefix.
-It checks the current S3 key set, object bytes and origin serving metadata before reporting success.
-The sibling uploader's assessed script and runtime files establish compatibility across unrelated sibling commits.
+```sh
+python -m static_site_publication publish \
+  --candidate "<candidate-root>" --site-registration "<webvowl-registration>" \
+  --builder-id "<registered-builder-id>" --ssh-keygen "<ssh-keygen-path>" \
+  --allowed-signers "<verified-signers-file>" --verification-scratch "<private-scratch>" \
+  --expect-manifest "<manifest-sha256>" --expect-evidence "<evidence-sha256>" \
+  --environment "<registered-environment>" --aws-profile "<approved-profile>" \
+  --aws-principal-arn "<approved-principal-arn>" --state-directory "<private-state>" \
+  --expect-before "<approved-predecessor-sha256>"
+```
 
-For a release that delivers both a ZIP and the mirror, retain the original `deploy/.vite/webvowl-production-release.json` with the verified ZIP and its digest.
-Compare the original receipt with the deployment candidate's receipt before deploying.
-Match the source identity (`sourceRevision` plus `sourceInputSha256` when present), compiler input digest (`compilerInputSha256`) and asset manifest digest (`manifestSha256`).
-If this requires a rebuild, qualify and compare it before invoking the direct wrapper.
-Retain the deployment output and match its reported source, compiler input and manifest identities to those recorded for the ZIP.
-
-### Recover an interrupted deployment
-
-When the helper supplies a usable outcome, the wrapper reports the acknowledgment counts and shows up to four uploaded keys and four deleted keys.
-The CloudFront outcome covers changes observed in that invocation.
-A retry can see successfully changed S3 keys as current and leave viewer cache entries from an earlier interrupted invalidation in place.
-Use paths with complete acknowledgment evidence for a separately authorized viewer invalidation.
-When complete prior effects are unavailable, record viewer convergence as unverified.
-Read back the actual target membership, bytes and serving headers, then use the [authorized recovery or forward-fix procedure](plans/2026-11-29-webvowl-defensive-audit-remediation-implementation-plan.md#integration-proof-and-release).
-Verify public viewer responses separately before accepting the release.
+Use `python -m static_site_publication publish --help` for the GitHub verifier, current-origin confirmation, and other authorized publication settings.
+The shared publisher owns preview, backup, rollback and recovery commands.
+Keep its publication evidence with the ZIP receipt and verify the serving responses through the authorized publication process.
 
 ## Read the CodeQL result
 

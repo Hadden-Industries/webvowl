@@ -1,35 +1,25 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createReadStream, lstatSync, renameSync } from "node:fs";
 import { open, rm } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
-import process from "node:process";
+import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setImmediate as waitForSignal } from "node:timers/promises";
-import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 import { ZipArchive } from "archiver";
 
 import { sameFileVersion } from "./dependency-graph.mjs";
-import { createReleaseStage } from "./releaseStaging.mjs";
 import {
   repositoryPythonExecutable,
   runRepositoryPython,
 } from "./runRepositoryPython.mjs";
 
-const execFileAsync = promisify(execFile);
 const pythonVerifier = fileURLToPath(
   new URL("./verify_release_zip.py", import.meta.url),
 );
 const archiveDate = new Date("1980-01-01T00:00:00Z");
-
-/** Preserve the download filename convention for the selected branch and revision. */
-export const buildArchiveName = (branch, shortSha) => {
-  const sanitizedBranch = branch.replaceAll(/[\\/]/gu, "-");
-  return `webvowl-${sanitizedBranch}-${shortSha}.zip`;
-};
 
 async function appendEntries(archive, stage, signal) {
   for (const { name } of stage.entries) {
@@ -132,24 +122,6 @@ async function verifyArchive(python, path, entries, signal) {
   return archiveSha256;
 }
 
-/** Read human-facing Git labels for a revision already selected by the build. */
-export const readGitMetadata = async (repository, revision = "HEAD") => {
-  const options = { cwd: repository, encoding: "utf8" };
-  const [branchResult, shortShaResult] = await Promise.all([
-    execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], options),
-    execFileAsync(
-      "git",
-      ["rev-parse", "--short", "--verify", revision],
-      options,
-    ),
-  ]);
-
-  return {
-    branch: branchResult.stdout.trim(),
-    shortSha: shortShaResult.stdout.trim(),
-  };
-};
-
 /** Write and independently read back a ZIP before replacing its destination. */
 export async function writeVerifiedArchive(
   outputPath,
@@ -193,76 +165,4 @@ export async function writeVerifiedArchive(
     await file.close();
     if (!published) await rm(temporaryPath, { force: true });
   }
-}
-
-/** Publish only an independently verified ZIP of the current production build. */
-export const createProjectArchive = async (repository, { signal } = {}) => {
-  const stage = await createReleaseStage(repository, { signal });
-  try {
-    const { branch, shortSha } = await readGitMetadata(
-      repository,
-      stage.sourceRevision,
-    );
-    const archiveName = buildArchiveName(branch, shortSha);
-    const outputPath = resolve(repository, archiveName);
-    const archive = await writeVerifiedArchive(outputPath, stage, {
-      signal,
-      approve: stage.assertCurrent,
-    });
-    return {
-      archiveName,
-      ...archive,
-      outputPath,
-      sourceRevision: stage.sourceRevision,
-      sourceInputSha256: stage.sourceInputSha256,
-      compilerInputSha256: stage.compilerInputSha256,
-      manifestSha256: stage.manifestSha256,
-    };
-  } finally {
-    await stage.cleanup();
-  }
-};
-
-const scriptPath = fileURLToPath(import.meta.url);
-
-if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
-  const repository = resolve(dirname(scriptPath), "..");
-  const cancellation = new AbortController();
-  const interrupt = () =>
-    cancellation.abort(new Error("ZIP creation interrupted"));
-  process.once("SIGINT", interrupt);
-  process.once("SIGTERM", interrupt);
-
-  createProjectArchive(repository, { signal: cancellation.signal })
-    .then(
-      ({
-        archiveName,
-        byteCount,
-        sourceRevision,
-        sourceInputSha256,
-        compilerInputSha256,
-        manifestSha256,
-        archiveSha256,
-      }) => {
-        console.log(
-          `Archive created successfully: ${archiveName} (${byteCount} total bytes)`,
-        );
-        if (sourceInputSha256)
-          console.log(
-            `Approved source measurement ${sourceInputSha256} based on ${sourceRevision}`,
-          );
-        else console.log(`Source revision ${sourceRevision}`);
-        console.log(`Compiler inputs SHA-256 ${compilerInputSha256}`);
-        console.log(`Production manifest SHA-256 ${manifestSha256}`);
-        console.log(`Archive SHA-256 ${archiveSha256}`);
-      },
-    )
-    .catch((error) => {
-      console.error("Error creating zip archive:", error.message);
-      process.exitCode = 1;
-    })
-    .finally(() => {
-      process.removeListener("SIGINT", interrupt);
-      process.removeListener("SIGTERM", interrupt);
-    });
 }

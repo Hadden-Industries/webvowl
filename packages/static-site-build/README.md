@@ -32,10 +32,12 @@ The signed build evidence binds the private ZIP receipt to the exact public mani
 
 Use the reviewed WebVOWL checkout with its locked development dependencies and repository Python environment to package the finished candidate.
 Use the same runtime and ZIP writer profile as the qualified build.
+Pass the sealed public root and private release manifest to the repository JSON check before packaging.
 Pass the candidate root, manifest SHA-256, and evidence SHA-256 from the independently trusted `build-static-site` result, plus a ZIP destination outside the candidate.
 Obtain both digests from that trusted result before handing off the candidate directory.
 
 ```sh
+node util/verifyGeneratedRepositoryJson.mjs --public-root "<candidate-root>/dist" --release-manifest "<candidate-root>/release-manifest.json"
 node util/packageSealedStaticSite.mjs <candidate-root> <manifest-sha256> <evidence-sha256> <zip-path>
 ```
 

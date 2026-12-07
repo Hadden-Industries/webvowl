@@ -157,10 +157,10 @@ jobs:
           node util/installSelectedNpm.mjs
           npm ci --ignore-scripts
       - run: npm run test:json
-      - name: Produce current Vite JSON outputs without formatting source
-        run: npm run build:bundle
+      - name: Build current Vite output for application checks
+        run: npm run build:local
       - name: Require every owned physical, logical and generated JSON document
-        run: node util/verifyGeneratedRepositoryJson.mjs
+        run: node util/verifyGeneratedRepositoryJson.mjs --public-root deploy --vite-manifest deploy/.vite/webvowl-generated-assets.json
 
   application:
     needs: [scope, corpus]

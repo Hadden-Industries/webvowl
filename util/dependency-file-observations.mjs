@@ -552,7 +552,7 @@ function appendBuildRelationships(
   validatePath,
   indexHtml,
 ) {
-  const producer = "check:npm:build:bundle";
+  const producer = "check:npm:build:local";
   const entry = root + "/index.html";
   if (paths.has(entry)) {
     edges.push({

@@ -282,8 +282,8 @@ test("JSON checking runs on both platforms unless scope verifies PR reuse", () =
   const commands = json.steps.map((step) => step.run).filter(Boolean);
   expect(commands.join("\n")).toContain("npm ci --ignore-scripts");
   expect(commands.slice(-2)).toEqual([
-    "npm run build:bundle",
-    "node util/verifyGeneratedRepositoryJson.mjs",
+    "npm run build:local",
+    "node util/verifyGeneratedRepositoryJson.mjs --public-root deploy --vite-manifest deploy/.vite/webvowl-generated-assets.json",
   ]);
 });
 

@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
 import test from "node:test";
+import { promisify } from "node:util";
 import {
   resolveJsonQualityPolicy,
   resolveJsonSourceContract,
@@ -11,6 +18,7 @@ import { verifyBundledJsonCoverage } from "./verifyGeneratedRepositoryJson.mjs";
 const policy = resolveJsonQualityPolicy(
   JSON.parse(readFileSync(new URL("../.json-quality.json", import.meta.url))),
 );
+const runNode = promisify(execFile);
 
 function contractFor(path) {
   return resolveJsonSourceContract(path, policy, { tracked: true });
@@ -100,4 +108,71 @@ test("bundled coverage requires each path once and a successful repository resul
     ),
     /repository contract failed/u,
   );
+});
+
+test("the post-build CLI refuses bad JSON in either explicit build layout", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "webvowl-json-output-"));
+  try {
+    const root = join(scratch, "dist");
+    const asset = "data/new_ontology.json";
+    await mkdir(join(root, "data"), { recursive: true });
+    const invalid = '{ "value": }\n';
+    await writeFile(join(root, asset), invalid);
+    const sha256 = createHash("sha256").update(invalid).digest("hex");
+    for (const [option, manifest] of [
+      [
+        "--release-manifest",
+        {
+          schemaVersion: 1,
+          siteId: "webvowl",
+          files: [
+            {
+              path: asset,
+              size: Buffer.byteLength(invalid),
+              sha256,
+              contentType: "application/json",
+              contentEncoding: null,
+              contentDisposition: "inline",
+              cacheClass: "revalidate",
+              references: [],
+            },
+          ],
+        },
+      ],
+      [
+        "--vite-manifest",
+        {
+          schemaVersion: 2,
+          files: [asset],
+          hashes: { [asset]: sha256 },
+          directories: ["data"],
+        },
+      ],
+    ]) {
+      const manifestPath = join(scratch, option.slice(2) + ".json");
+      const run = () =>
+        runNode(process.execPath, [
+          "util/verifyGeneratedRepositoryJson.mjs",
+          "--public-root",
+          root,
+          option,
+          manifestPath,
+        ]);
+      await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+      await assert.rejects(
+        run,
+        /JSON Quality contract failed for data\/new_ontology\.json/u,
+      );
+      await writeFile(manifestPath, '{ "schemaVersion": }\n');
+      await assert.rejects(
+        run,
+        new RegExp(
+          `JSON Quality contract failed for ${option.slice(2)}\\.json`,
+          "u",
+        ),
+      );
+    }
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
 });

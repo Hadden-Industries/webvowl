@@ -1,16 +1,19 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { qualifyZip } from "./packageSealedStaticSite.mjs";
-import {
-  buildArchiveName,
-  createProjectArchive,
-  readGitMetadata,
-} from "./zip.mjs";
+import { writeVerifiedArchive } from "./zip.mjs";
 
 const execFileAsync = promisify(execFile);
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -102,98 +105,6 @@ async function sealedZipFixture(scratch, version) {
   };
 }
 
-describe("buildArchiveName", () => {
-  it("creates a filesystem-safe name from the branch and commit", () => {
-    expect(buildArchiveName("feature/topic\\windows", "a1b2c3d")).toBe(
-      "webvowl-feature-topic-windows-a1b2c3d.zip",
-    );
-  });
-});
-
-describe("readGitMetadata", () => {
-  it("reads the current branch and abbreviated commit without shell output", async () => {
-    const repository = await mkdtemp(join(tmpdir(), "webvowl-git-"));
-
-    try {
-      await execFileAsync("git", ["init"], { cwd: repository });
-      await writeFile(join(repository, "tracked.txt"), "tracked content");
-      await execFileAsync("git", ["add", "tracked.txt"], { cwd: repository });
-      await execFileAsync(
-        "git",
-        [
-          "-c",
-          "user.name=WebVOWL Test",
-          "-c",
-          "user.email=webvowl@example.invalid",
-          "-c",
-          "commit.gpgsign=false",
-          "commit",
-          "-m",
-          "initial commit",
-        ],
-        { cwd: repository },
-      );
-      await execFileAsync("git", ["branch", "-M", "feature/test"], {
-        cwd: repository,
-      });
-
-      const metadata = await readGitMetadata(repository);
-
-      expect(metadata.branch).toBe("feature/test");
-      expect(metadata.shortSha).toMatch(/^[a-f\d]{7}$/u);
-    } finally {
-      await rm(repository, { force: true, recursive: true });
-    }
-  });
-});
-
-describe("createProjectArchive", () => {
-  it("refuses an unproven deploy directory and keeps an existing archive", async () => {
-    const repository = await mkdtemp(join(tmpdir(), "webvowl-project-"));
-
-    try {
-      await execFileAsync("git", ["init"], { cwd: repository });
-      await mkdir(join(repository, "deploy"));
-      await writeFile(join(repository, "deploy", "index.html"), "WebVOWL");
-      await execFileAsync("git", ["add", "deploy/index.html"], {
-        cwd: repository,
-      });
-      await execFileAsync(
-        "git",
-        [
-          "-c",
-          "user.name=WebVOWL Test",
-          "-c",
-          "user.email=webvowl@example.invalid",
-          "-c",
-          "commit.gpgsign=false",
-          "commit",
-          "-m",
-          "initial commit",
-        ],
-        { cwd: repository },
-      );
-      await execFileAsync("git", ["branch", "-M", "release/test"], {
-        cwd: repository,
-      });
-
-      const { branch, shortSha } = await readGitMetadata(repository);
-      const outputPath = join(repository, buildArchiveName(branch, shortSha));
-      await writeFile(outputPath, "previous archive");
-
-      await expect(createProjectArchive(repository)).rejects.toThrow(
-        /production build/iu,
-      );
-      expect(await readFile(outputPath, "utf8")).toBe("previous archive");
-      expect(
-        await readFile(join(repository, "deploy", "index.html"), "utf8"),
-      ).toBe("WebVOWL");
-    } finally {
-      await rm(repository, { force: true, recursive: true });
-    }
-  });
-});
-
 describe("the sealed candidate ZIP entry", () => {
   it("packages the earlier selection after a competing build and preserves the prior archive on mismatch", async () => {
     const scratch = await mkdtemp(join(tmpdir(), "webvowl-sealed-zip-"));
@@ -213,8 +124,9 @@ describe("the sealed candidate ZIP entry", () => {
           evidenceSha256,
           zipPath,
         ]);
-      const { stdout } = await run();
+      const [{ stdout }, concurrent] = await Promise.all([run(), run()]);
       const archive = await readFile(output);
+      expect(concurrent.stdout).toBe(stdout);
       expect(JSON.parse(stdout)).toEqual({
         ...selected.nativeReceipt,
         outputPath: output,
@@ -249,6 +161,29 @@ describe("the sealed candidate ZIP entry", () => {
       await writeFile(selected.workerPath, "edited lazy chunk");
       await expect(run()).rejects.toThrow(/differs from its manifest/u);
       expect(await readFile(output)).toEqual(archive);
+    } finally {
+      await rm(scratch, { force: true, recursive: true });
+    }
+  });
+
+  it("preserves the prior archive when independent readback finds wrong member bytes", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "webvowl-zip-readback-"));
+    try {
+      const output = join(scratch, "webvowl.zip");
+      await writeFile(output, "previous archive");
+      await writeFile(join(scratch, "index.html"), "new-page");
+      const stage = {
+        directory: scratch,
+        entries: [{ name: "index.html", size: 8, sha256: digest("old-page") }],
+      };
+      await expect(writeVerifiedArchive(output, stage)).rejects.toThrow(
+        /ZIP readback failed.*Wrong ZIP member bytes/u,
+      );
+      expect(await readFile(output, "utf8")).toBe("previous archive");
+      expect((await readdir(scratch)).sort()).toEqual([
+        "index.html",
+        "webvowl.zip",
+      ]);
     } finally {
       await rm(scratch, { force: true, recursive: true });
     }

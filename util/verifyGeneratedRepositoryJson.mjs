@@ -1,7 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { lstat, readFile, realpath } from "node:fs/promises";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+
+import {
+  openJsonSourceSession,
+  resolveJsonQualityPolicy,
+  resolveJsonSourceContract,
+} from "@hadden-industries/json-quality";
+
+import { inventoryPublicFiles } from "../packages/static-site-build/candidate-files.mjs";
+import { verifyGeneratedAssetManifest } from "./generatedAssetCleanup.mjs";
 import { openRepositoryJsonSession } from "./runRepositoryJsonQuality.mjs";
 
 /** Require one observation per inventory-declared JSON path and a completed
@@ -38,26 +49,153 @@ export async function verifyBundledJsonCoverage(
   return observed.size;
 }
 
+function reportFinding({ path, line, column, ruleId, messageId }) {
+  console.error("%j:%s:%s %s/%s", path, line, column, ruleId, messageId);
+}
+
+async function checkGeneratedSource(session, bytes, contract) {
+  let terminal;
+  for await (const event of session.check(
+    {
+      async *open() {
+        yield bytes;
+      },
+    },
+    { ...contract, allowSourceRewrites: false },
+  )) {
+    if (event.type === "finding") reportFinding(event);
+    if (event.type === "terminal") terminal = event;
+  }
+  if (terminal?.contractSatisfied !== true) {
+    throw new Error(`JSON Quality contract failed for ${contract.path}.`);
+  }
+}
+
+async function releaseMembers(root, manifest) {
+  if (
+    manifest.schemaVersion !== 1 ||
+    typeof manifest.siteId !== "string" ||
+    !manifest.siteId
+  ) {
+    throw new Error("Expected a version 1 static site release manifest.");
+  }
+  const observed = await inventoryPublicFiles(root, manifest.files);
+  for (const [index, file] of observed.entries()) {
+    const declared = manifest.files[index];
+    if (
+      file.path !== declared.path ||
+      file.size !== declared.size ||
+      file.sha256 !== declared.sha256
+    ) {
+      throw new Error(`Public file differs from its manifest: ${file.path}`);
+    }
+  }
+  return observed;
+}
+
+function viteMembers(root, bytes) {
+  const manifest = verifyGeneratedAssetManifest(root, bytes);
+  return manifest.files.map((path) => ({
+    path,
+    sha256: manifest.hashes[path],
+  }));
+}
+
+async function verifyGeneratedJson(publicRoot, manifestPath, sealed) {
+  const root = resolve(publicRoot);
+  const file = resolve(manifestPath);
+  const manifestLocation = relative(root, file);
+  if (
+    sealed &&
+    manifestLocation !== ".." &&
+    !manifestLocation.startsWith(".." + sep) &&
+    !isAbsolute(manifestLocation)
+  ) {
+    throw new Error("The release manifest must be outside the public root.");
+  }
+  if (!(await lstat(file)).isFile() || (await realpath(file)) !== file) {
+    throw new Error(`Expected an unlinked generated manifest: ${file}`);
+  }
+  const bytes = await readFile(file);
+  const session = await openJsonSourceSession();
+  try {
+    await checkGeneratedSource(session, bytes, {
+      path: basename(file),
+      formatContract: sealed ? "producer-json-indent" : "prettier-json",
+    });
+    const members = sealed
+      ? await releaseMembers(root, JSON.parse(bytes.toString("utf8")))
+      : viteMembers(root, bytes);
+    if (!members.some(({ path }) => path === "data/new_ontology.json")) {
+      throw new Error(
+        "Missing required generated JSON: data/new_ontology.json",
+      );
+    }
+    const policy = resolveJsonQualityPolicy(
+      JSON.parse(
+        await readFile(
+          new URL("../.json-quality.json", import.meta.url),
+          "utf8",
+        ),
+      ),
+    );
+    for (const { path, sha256 } of members) {
+      if (!path.endsWith(".json")) continue;
+      const source = await readFile(join(root, path));
+      if (createHash("sha256").update(source).digest("hex") !== sha256) {
+        throw new Error(`Generated JSON differs from its manifest: ${path}`);
+      }
+      const { formatContract, normalization, allowEmptyKeys } =
+        resolveJsonSourceContract(`deploy/${path}`, policy);
+      await checkGeneratedSource(session, source, {
+        path,
+        formatContract,
+        normalization,
+        ...(allowEmptyKeys ? { allowEmptyKeys } : {}),
+      });
+    }
+  } finally {
+    await session.close();
+  }
+}
+
 if (
   process.argv[1] &&
   pathToFileURL(resolve(process.argv[1])).href === import.meta.url
 ) {
+  const { values } = parseArgs({
+    options: {
+      "public-root": { type: "string" },
+      "release-manifest": { type: "string" },
+      "vite-manifest": { type: "string" },
+    },
+  });
+  const {
+    "public-root": root,
+    "release-manifest": release,
+    "vite-manifest": vite,
+  } = values;
+  if (!root || Boolean(release) === Boolean(vite)) {
+    throw new Error(
+      "Usage: node util/verifyGeneratedRepositoryJson.mjs --public-root <directory> (--release-manifest <file> | --vite-manifest <file>)",
+    );
+  }
+  await verifyGeneratedJson(root, release ?? vite, Boolean(release));
+
   const corpus = new URL("../packages/vowl/conformance/", import.meta.url);
   const inventory = JSON.parse(
-    readFileSync(new URL("storage-inventory.json", corpus), "utf8"),
+    await readFile(new URL("storage-inventory.json", corpus), "utf8"),
   );
   const expectedPaths = inventory.artifacts
     .filter(({ path }) => path.endsWith(".json"))
     .map(({ path }) => "packages/vowl/conformance/" + path);
-  const session = await openRepositoryJsonSession({ requireGenerated: true });
+  const session = await openRepositoryJsonSession();
   let checked;
   try {
     checked = await verifyBundledJsonCoverage(
       session.check(),
       expectedPaths,
-      ({ path, line, column, ruleId, messageId }) => {
-        console.error("%j:%s:%s %s/%s", path, line, column, ruleId, messageId);
-      },
+      reportFinding,
     );
   } finally {
     await session.close();
