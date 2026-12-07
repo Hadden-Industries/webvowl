@@ -10,6 +10,7 @@ import {
   readdir,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -409,6 +410,42 @@ test("the builder refuses an unpinned Git executable before consulting it", asyn
     /pin the selected source verification input: git/u,
   );
 });
+
+test(
+  "the builder rejects a source path that resolves to different executable bytes",
+  {
+    skip: process.platform === "win32",
+  },
+  async (t) => {
+    const request = await fixture(t);
+    const directory = join(request.fixtureRoot, "selected");
+    const different = join(request.fixtureRoot, "different");
+    await mkdir(directory);
+    await mkdir(join(different, "child"), { recursive: true });
+    const approved = join(directory, "git");
+    await writeFile(approved, "approved fixture");
+    await writeFile(join(different, "git"), "different fixture");
+    await symlink(join(different, "child"), join(directory, "linked"), "dir");
+    const gitExecutable = directory + "/linked/../git";
+    const profile = {
+      ...request.profile,
+      inputs: request.profile.inputs.map((entry) =>
+        entry.id === "git"
+          ? { ...entry, path: approved, sha256: digest("approved fixture") }
+          : entry,
+      ),
+    };
+    await assert.rejects(
+      () =>
+        buildStaticSite({
+          ...request,
+          profile,
+          source: { ...request.source, gitExecutable },
+        }),
+      /pin the selected source verification input: git/u,
+    );
+  },
+);
 
 test("the builder can read a gitfile without using it as a working directory", async (t) => {
   const request = await fixture(t);

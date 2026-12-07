@@ -402,26 +402,32 @@ export async function buildStaticSite(request, { signal } = {}) {
   requireReleaseIdentity(request);
   signal?.throwIfAborted();
   const tooling = await verifyProfile(request.profile);
-  for (const [id, selected] of [
-    ["git", request.source.gitExecutable],
-    ["ssh-keygen", request.source.signingProgram],
-    ["source-allowed-signers", request.source.allowedSignersFile],
+  const sourceSettings = { ...request.source };
+  for (const [id, field] of [
+    ["git", "gitExecutable"],
+    ["ssh-keygen", "signingProgram"],
+    ["source-allowed-signers", "allowedSignersFile"],
   ]) {
     const pinned = request.profile.inputs.find((entry) => entry.id === id);
-    if (
-      !pinned ||
-      pinned.kind === "directory" ||
-      !isAbsolute(selected) ||
-      resolve(selected) !== resolve(pinned.path)
-    ) {
+    const selected = sourceSettings[field];
+    const approvedPath =
+      pinned?.kind !== "directory" && pinned
+        ? await realpath(pinned.path)
+        : undefined;
+    const selectedPath =
+      typeof selected === "string" && isAbsolute(selected)
+        ? await realpath(selected).catch(() => undefined)
+        : undefined;
+    if (!approvedPath || selectedPath !== approvedPath) {
       throw new Error(
         `The controller must pin the selected source verification input: ${id}.`,
       );
     }
+    sourceSettings[field] = approvedPath;
   }
   await regularPath(request.candidateParent, { directory: true });
   const parent = resolve(request.candidateParent);
-  const protectedLocations = await protectedSourceLocations(request.source);
+  const protectedLocations = await protectedSourceLocations(sourceSettings);
   if (
     [...protectedLocations].some((location) => enclosedBy(location, parent))
   ) {
@@ -430,7 +436,7 @@ export async function buildStaticSite(request, { signal } = {}) {
     );
   }
   const schemas = await verifyContract(request.contract);
-  const driver = await loadDriver(request);
+  const driver = await loadDriver({ ...request, source: sourceSettings });
   const runnerSha256 = await runnerDigest();
   const attempt = await mkdtemp(join(parent, ".static-site-build-"));
   const identity = await regularPath(attempt, { directory: true });
@@ -447,7 +453,7 @@ export async function buildStaticSite(request, { signal } = {}) {
     await mkdir(recipeRoot);
     await mkdir(pending);
     await mkdir(publicRoot);
-    const signerList = await readFile(request.source.allowedSignersFile);
+    const signerList = await readFile(sourceSettings.allowedSignersFile);
     const approvedSigners = request.profile.inputs.find(
       ({ id }) => id === "source-allowed-signers",
     );
@@ -459,7 +465,7 @@ export async function buildStaticSite(request, { signal } = {}) {
     const allowedSignersFile = join(privateRoot, "source-allowed-signers");
     await writeFile(allowedSignersFile, signerList, { flag: "wx" });
     const source = await materializeSignedSource(
-      { ...request.source, allowedSignersFile },
+      { ...sourceSettings, allowedSignersFile },
       sourceRoot,
     );
     const buildInputsSha256 = digest(
