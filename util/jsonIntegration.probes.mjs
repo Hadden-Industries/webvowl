@@ -117,17 +117,17 @@ test("bundled coverage requires each path once and a successful repository resul
   );
 });
 
-test("the post-build CLI refuses bad JSON in either explicit build layout", async () => {
+test("the paired post-build CLI checks the manifest and JSON in each layout", async () => {
   const scratch = await mkdtemp(join(tmpdir(), "webvowl-json-output-"));
   try {
     const root = join(scratch, "vite-output");
     const asset = "data/new_ontology.json";
     await mkdir(join(root, "data"), { recursive: true });
     await mkdir(join(root, ".vite"));
-    const invalid = '{ "value": }\n';
-    await writeFile(join(root, asset), invalid);
+    const data = '{\n  "value": 1\n}\n';
+    await writeFile(join(root, asset), data);
     await writeFile(join(root, "operator.txt"), "unowned");
-    const sha256 = createHash("sha256").update(invalid).digest("hex");
+    const sha256 = createHash("sha256").update(data).digest("hex");
     const viteManifest = join(root, ".vite", "webvowl-generated-assets.json");
     await writeFile(
       viteManifest,
@@ -156,34 +156,65 @@ test("the post-build CLI refuses bad JSON in either explicit build layout", asyn
       "release-manifest.json",
     ]);
     assert.deepEqual(await readdir(fixtureRoot), ["data"]);
-    assert.equal(await readFile(join(fixtureRoot, asset), "utf8"), invalid);
+    assert.equal(await readFile(join(fixtureRoot, asset), "utf8"), data);
     const copied = JSON.parse(await readFile(fixtureManifest, "utf8"));
     assert.equal(copied.siteId, "webvowl-ci-fixture");
     assert.deepEqual(
       copied.files.map(({ path, sha256 }) => [path, sha256]),
       [[asset, sha256]],
     );
-    for (const [publicRoot, option, manifestPath] of [
-      [root, "--vite-manifest", viteManifest],
-      [fixtureRoot, "--release-manifest", fixtureManifest],
+    const viteArgs = ["--public-root", root, "--vite-manifest", viteManifest];
+    const releaseArgs = ["--release-manifest", fixtureManifest];
+    const run = (args) =>
+      runNode(process.execPath, [
+        "util/verifyGeneratedRepositoryJson.mjs",
+        ...args,
+      ]);
+    const pairedArgs = [
+      ...viteArgs,
+      "--release-public-root",
+      fixtureRoot,
+      ...releaseArgs,
+    ];
+    await assert.rejects(run([...viteArgs, ...releaseArgs]), /Usage:/u);
+    await assert.rejects(
+      run([...viteArgs, "--release-public-root", fixtureRoot]),
+      /Usage:/u,
+    );
+    const invalid = '{ "value": }\n';
+    const invalidDigest = createHash("sha256").update(invalid).digest("hex");
+    for (const [publicRoot, manifestPath, error] of [
+      [
+        root,
+        viteManifest,
+        /contract failed for webvowl-generated-assets\.json/u,
+      ],
+      [
+        fixtureRoot,
+        fixtureManifest,
+        /contract failed for release-manifest\.json/u,
+      ],
     ]) {
-      const run = () =>
-        runNode(process.execPath, [
-          "util/verifyGeneratedRepositoryJson.mjs",
-          "--public-root",
-          publicRoot,
-          option,
-          manifestPath,
-        ]);
+      const original = await readFile(manifestPath, "utf8");
+      await writeFile(manifestPath, '{ "schemaVersion": }\n');
+      await assert.rejects(run(pairedArgs), error);
+
+      const manifest = JSON.parse(original);
+      if (manifest.schemaVersion === 1) {
+        manifest.files[0].sha256 = invalidDigest;
+        manifest.files[0].size = Buffer.byteLength(invalid);
+      } else {
+        manifest.hashes[asset] = invalidDigest;
+      }
+      const assetPath = join(publicRoot, asset);
+      await writeFile(assetPath, invalid);
+      await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
       await assert.rejects(
-        run,
+        run(pairedArgs),
         /JSON Quality contract failed for data\/new_ontology\.json/u,
       );
-      await writeFile(manifestPath, '{ "schemaVersion": }\n');
-      await assert.rejects(
-        run,
-        /JSON Quality contract failed for (?:release-manifest|webvowl-generated-assets)\.json/u,
-      );
+      await writeFile(assetPath, data);
+      await writeFile(manifestPath, original);
     }
   } finally {
     await rm(scratch, { recursive: true, force: true });

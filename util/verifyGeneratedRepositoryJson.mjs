@@ -166,21 +166,32 @@ if (
   const { values } = parseArgs({
     options: {
       "public-root": { type: "string" },
+      "release-public-root": { type: "string" },
       "release-manifest": { type: "string" },
       "vite-manifest": { type: "string" },
     },
   });
   const {
     "public-root": root,
+    "release-public-root": releaseRoot,
     "release-manifest": release,
     "vite-manifest": vite,
   } = values;
-  if (!root || Boolean(release) === Boolean(vite)) {
+  const paired = Boolean(vite && release);
+  if (
+    !root ||
+    (!vite && !release) ||
+    (paired ? !releaseRoot : releaseRoot !== undefined)
+  ) {
     throw new Error(
-      "Usage: node util/verifyGeneratedRepositoryJson.mjs --public-root <directory> (--release-manifest <file> | --vite-manifest <file>)",
+      [
+        "Usage: node util/verifyGeneratedRepositoryJson.mjs --public-root <directory> (--release-manifest <file> | --vite-manifest <file>)",
+        "   or: node util/verifyGeneratedRepositoryJson.mjs --public-root <vite-directory> --vite-manifest <file> --release-public-root <release-directory> --release-manifest <file>",
+      ].join("\n"),
     );
   }
-  await verifyGeneratedJson(root, release ?? vite, Boolean(release));
+  if (vite) await verifyGeneratedJson(root, vite, false);
+  if (release) await verifyGeneratedJson(releaseRoot ?? root, release, true);
 
   const corpus = new URL("../packages/vowl/conformance/", import.meta.url);
   const inventory = JSON.parse(

@@ -283,12 +283,21 @@ test("JSON checking runs on both platforms unless scope verifies PR reuse", () =
   expect(json.permissions).toBeUndefined();
   const commands = json.steps.map((step) => step.run).filter(Boolean);
   expect(commands.join("\n")).toContain("npm ci --ignore-scripts");
-  expect(commands.slice(-4)).toEqual([
+  expect(commands.slice(-3)).toEqual([
     "npm run build:local",
-    "node util/verifyGeneratedRepositoryJson.mjs --public-root deploy --vite-manifest deploy/.vite/webvowl-generated-assets.json",
     'node util/createGeneratedJsonCiFixture.mjs deploy deploy/.vite/webvowl-generated-assets.json "${{ runner.temp }}/webvowl-ci-release-fixture"',
-    'node util/verifyGeneratedRepositoryJson.mjs --public-root "${{ runner.temp }}/webvowl-ci-release-fixture/dist" --release-manifest "${{ runner.temp }}/webvowl-ci-release-fixture/release-manifest.json"',
+    [
+      "node util/verifyGeneratedRepositoryJson.mjs",
+      "--public-root deploy --vite-manifest deploy/.vite/webvowl-generated-assets.json",
+      '--release-public-root "${{ runner.temp }}/webvowl-ci-release-fixture/dist"',
+      '--release-manifest "${{ runner.temp }}/webvowl-ci-release-fixture/release-manifest.json"',
+    ].join(" "),
   ]);
+  expect(
+    commands.filter((command) =>
+      command.includes("util/verifyGeneratedRepositoryJson.mjs"),
+    ),
+  ).toHaveLength(1);
 });
 
 test("npm exposes local compilation and sealed ZIP packaging without selecting the production controller", () => {

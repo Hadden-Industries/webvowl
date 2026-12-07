@@ -75,18 +75,24 @@ From outside the checkout, run `npm --prefix <absolute-repository-root> run chec
 | Verify corpus bytes and locators      | `npm run check:corpus-storage`  |
 
 The JSON job runs on the policy-selected Ubuntu runner and Windows 2025.
-It runs the focused probes, builds with `npm run build:local`, then invokes [the post-build verifier](../util/verifyGeneratedRepositoryJson.mjs).
-CI also copies the hash-verified Vite-owned bytes into a private, unsigned fixture and runs the same verifier with its `--release-manifest` input.
+It runs the focused probes, builds with `npm run build:local`, and copies the hash-verified Vite-owned bytes into a private, unsigned fixture.
+One [post-build verifier](../util/verifyGeneratedRepositoryJson.mjs) invocation checks the Vite output and the fixture's private release manifest.
 The fixture exercises the sealed layout's JSON contract and carries no release evidence or publication authority.
 Run those steps from the repository root to reproduce the JSON job locally.
 
 ```sh
 npm run test:json
 npm run build:local
-node util/verifyGeneratedRepositoryJson.mjs --public-root deploy --vite-manifest deploy/.vite/webvowl-generated-assets.json
+scratch="$(mktemp -d)"
+fixture="$scratch/webvowl-ci-release-fixture"
+node util/createGeneratedJsonCiFixture.mjs deploy deploy/.vite/webvowl-generated-assets.json "$fixture"
+node util/verifyGeneratedRepositoryJson.mjs \
+  --public-root deploy --vite-manifest deploy/.vite/webvowl-generated-assets.json \
+  --release-public-root "$fixture/dist" --release-manifest "$fixture/release-manifest.json"
 ```
 
-The verifier uses one JSON Quality session to check owned physical files and bundled JSON, require the generated data and Vite asset manifest under `deploy/`, and confirm that the check observes each bundled JSON path in the storage inventory exactly once.
+The verifier checks the generated JSON in both layouts before one repository and corpus session.
+That session checks owned physical files and confirms that it observes each bundled JSON path in the storage inventory exactly once.
 A successful run requires a complete repository result.
 The focused probes cover presentation ownership, scoped NFC exemptions, and the missing or duplicate path checks.
 
