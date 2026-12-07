@@ -97,6 +97,7 @@ async function sealedZipFixture(scratch, version) {
     manifestSha256,
     evidence,
     evidencePath,
+    evidenceSha256: digest(evidence),
     nativeReceipt: JSON.parse(nativeReceipt),
   };
 }
@@ -200,14 +201,16 @@ describe("the sealed candidate ZIP entry", () => {
       const selected = await sealedZipFixture(scratch, "selected");
       const competing = await sealedZipFixture(scratch, "competing");
       const output = join(scratch, "webvowl.zip");
-      const run = (
+      const run = ({
         manifestSha256 = selected.manifestSha256,
+        evidenceSha256 = selected.evidenceSha256,
         zipPath = output,
-      ) =>
+      } = {}) =>
         execFileAsync(process.execPath, [
           "util/packageSealedStaticSite.mjs",
           selected.root,
           manifestSha256,
+          evidenceSha256,
           zipPath,
         ]);
       const { stdout } = await run();
@@ -225,11 +228,23 @@ describe("the sealed candidate ZIP entry", () => {
         selected.evidence,
       );
 
-      await expect(run(competing.manifestSha256)).rejects.toThrow(
-        /control digest differs/u,
-      );
       await expect(
-        run(selected.manifestSha256, join(selected.root, "dist", "leak.zip")),
+        run({ manifestSha256: competing.manifestSha256 }),
+      ).rejects.toThrow(/control digest differs.*release-manifest\.json/u);
+      await expect(
+        run({ evidenceSha256: competing.evidenceSha256 }),
+      ).rejects.toThrow(/control digest differs.*release-evidence\.json/u);
+      await writeFile(selected.evidencePath, selected.evidence + "\n");
+      await expect(run()).rejects.toThrow(
+        /control digest differs.*release-evidence\.json/u,
+      );
+      await writeFile(selected.evidencePath, competing.evidence);
+      await expect(
+        run({ evidenceSha256: competing.evidenceSha256 }),
+      ).rejects.toThrow(/lacks a qualified ZIP verdict/u);
+      await writeFile(selected.evidencePath, selected.evidence);
+      await expect(
+        run({ zipPath: join(selected.root, "dist", "leak.zip") }),
       ).rejects.toThrow(/outside the sealed candidate/u);
       await writeFile(selected.workerPath, "edited lazy chunk");
       await expect(run()).rejects.toThrow(/differs from its manifest/u);

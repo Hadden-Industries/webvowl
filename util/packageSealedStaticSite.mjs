@@ -101,11 +101,10 @@ export async function qualifyZip(
   };
 }
 
-async function readQualifiedZipReceipt(candidateRoot, stage) {
-  const evidence = JSON.parse(
-    (await readControl(join(candidateRoot, "release-evidence.json"))).toString(
-      "utf8",
-    ),
+async function readQualifiedZipReceipt(candidateRoot, stage, evidenceSha256) {
+  const evidence = await readDigestedControl(
+    join(candidateRoot, "release-evidence.json"),
+    evidenceSha256,
   );
   const verdict = evidence.checks?.[zipCheckId];
   if (
@@ -117,12 +116,6 @@ async function readQualifiedZipReceipt(candidateRoot, stage) {
     !sha256Pattern.test(verdict.receiptSha256)
   ) {
     throw new Error("The finished candidate lacks a qualified ZIP verdict");
-  }
-  if (
-    !(await readControl(join(candidateRoot, "release-attestation.jsonl")))
-      .length
-  ) {
-    throw new Error("The finished candidate lacks a release attestation");
   }
   const productEvidence = join(candidateRoot, "product-evidence");
   const envelope = await readDigestedControl(
@@ -149,6 +142,7 @@ async function readQualifiedZipReceipt(candidateRoot, stage) {
 export async function packageSealedStaticSite(
   candidateRoot,
   manifestSha256,
+  evidenceSha256,
   archivePath,
   { signal } = {},
 ) {
@@ -169,7 +163,7 @@ export async function packageSealedStaticSite(
     throw new Error("Expected a .zip destination");
   }
   const stage = await readSealedReleaseStage(root, manifestSha256);
-  const receipt = await readQualifiedZipReceipt(root, stage);
+  const receipt = await readQualifiedZipReceipt(root, stage, evidenceSha256);
   const archive = await writeVerifiedArchive(outputPath, stage, {
     signal,
     async approve(verifiedArchive) {
@@ -205,20 +199,24 @@ if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
           }),
         ),
       );
-    } else if (args.length === 3) {
-      const [root, manifestSha256, output] = args;
+    } else if (args.length === 4) {
+      const [root, manifestSha256, evidenceSha256, output] = args;
       console.log(
         JSON.stringify(
-          await packageSealedStaticSite(root, manifestSha256, output, {
-            signal: cancellation.signal,
-          }),
+          await packageSealedStaticSite(
+            root,
+            manifestSha256,
+            evidenceSha256,
+            output,
+            { signal: cancellation.signal },
+          ),
           null,
           2,
         ),
       );
     } else {
       throw new Error(
-        "Usage: node util/packageSealedStaticSite.mjs <candidate-root> <manifest-sha256> <zip-path>",
+        "Usage: node util/packageSealedStaticSite.mjs <candidate-root> <manifest-sha256> <evidence-sha256> <zip-path>",
       );
     }
   } catch (error) {

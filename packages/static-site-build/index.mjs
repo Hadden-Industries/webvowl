@@ -309,18 +309,19 @@ async function loadDriver(request) {
   if (typeof module.createDriver !== "function") {
     throw new Error("The approved module does not export createDriver.");
   }
-  const driverRequest = {
-    ...request,
-    profile: {
-      ...request.profile,
-      inputs: request.profile.inputs.filter(
-        ({ id }) => id !== "release-attestor-settings",
-      ),
-    },
-  };
+  const driverRequest = { ...request, profile: recipeProfile(request.profile) };
   return module.createDriver(driverRequest, {
     attest: (job) => attestWithApprovedTool(request.profile, job),
   });
+}
+
+function recipeProfile(profile) {
+  return {
+    ...profile,
+    inputs: profile.inputs.filter(
+      ({ id }) => id !== "release-attestor-settings",
+    ),
+  };
 }
 
 async function attestWithApprovedTool(profile, job) {
@@ -445,7 +446,7 @@ export async function buildStaticSite(request, { signal } = {}) {
       publicRoot: recipeRoot,
       privateRoot,
       source,
-      profile: request.profile,
+      profile: recipeProfile(request.profile),
       signal,
     };
     const declarations = await driver.runRecipe(job);
@@ -570,7 +571,12 @@ export async function buildStaticSite(request, { signal } = {}) {
     });
     signal?.throwIfAborted();
     await rename(pending, candidateRoot);
-    sealed = { candidateRoot, manifestSha256, sourceCommit: source.commit };
+    sealed = {
+      candidateRoot,
+      manifestSha256,
+      evidenceSha256: digest(evidenceBytes),
+      sourceCommit: source.commit,
+    };
   } catch (error) {
     try {
       await removeAttempt(parent, attempt, identity);

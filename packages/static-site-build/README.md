@@ -12,9 +12,18 @@ Keep the candidate available until the packaging and publication consumers have 
 
 The WebVOWL driver uses its committed Vite configuration and generated-asset verifier.
 It installs the selected commit's dependencies in the private source capture and checks the application and worker inputs there.
+Set the build request's `source.paths` to cover the selected commit's complete WebVOWL build inputs.
+
+- Include `src` and the `packages/vowl` workspace inputs, including its package manifest, source, and schemas.
+- Include `package.json`, `package-lock.json`, `.npmrc`, `patches`, `vite.config.mjs`, and `LICENSE`.
+- Include the production validators' configuration files `.htmlvalidate.json`, `.stylelintrc.json`, and `eslint.config.js`.
+- Include the committed compiler and generated-asset verifier modules under `util`.
+  For ZIP qualification, include the packager, writer, and Python verifier with their local imports, including `packages/static-site-build/candidate-files.mjs`.
+
 The production controller supplies the pinned Node, npm, Vite compiler adapter, AWS handoff contract, and independent attestation operation.
 The sealed recipe gives application and worker JavaScript content-versioned paths under `js/` and `assets/`.
-Only observed generated chunks with those names are immutable. The entry page and stable resources retain their public paths and revalidation policy.
+Only observed generated chunks with those names are immutable.
+The entry page and stable resources retain their public paths and revalidation policy.
 
 For WebVOWL ZIP parity, request both `webvowl-site-build` and `webvowl-zip-parity` in `requiredChecks` and add a `python` file input to the approved profile with the absolute executable path and SHA-256.
 The WebVOWL driver uses the captured source and its locked ZIP writer installation to archive the frozen public bytes.
@@ -23,13 +32,15 @@ The signed build evidence binds the private ZIP receipt to the exact public mani
 
 Use the reviewed WebVOWL checkout with its locked development dependencies and repository Python environment to package the finished candidate.
 Use the same runtime and ZIP writer profile as the qualified build.
-Pass the candidate root and manifest SHA-256 returned by `build-static-site` and a ZIP destination outside the candidate.
+Pass the candidate root, manifest SHA-256, and evidence SHA-256 from the independently trusted `build-static-site` result, plus a ZIP destination outside the candidate.
+Obtain both digests from that trusted result before handing off the candidate directory.
 
 ```sh
-node util/packageSealedStaticSite.mjs <candidate-root> <manifest-sha256> <zip-path>
+node util/packageSealedStaticSite.mjs <candidate-root> <manifest-sha256> <evidence-sha256> <zip-path>
 ```
 
-The command inventories the selected `dist/`, independently verifies the ZIP readback, and replaces the destination only when the container matches the qualified receipt.
+The command verifies the exact manifest and evidence, checks the evidence's receipt binding, inventories the selected `dist/`, and independently verifies ZIP readback.
+It replaces the destination only when the container matches the qualified receipt.
 Submit the same candidate and its `product-evidence/` sidecars for independent website admission.
 
 Prepare the package with a frozen `npm ci --ignore-scripts` before packing.
