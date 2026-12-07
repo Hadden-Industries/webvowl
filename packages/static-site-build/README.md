@@ -1,7 +1,18 @@
 # Static site build
 
-`build-static-site <approved-build-request.json>` selects a signed Git commit and produces one sealed candidate.
+The static site build tool selects a signed Git commit and produces one sealed candidate.
 Use the installed, pinned build package and driver.
+Select the absolute paths to the approved Node executable, the installed controller's `cli.mjs`, and the approved build request.
+Invoke those paths directly so the checkout's npm bins cannot change the controller selected for this build profile.
+
+```powershell
+& $ApprovedNode $ApprovedStaticSiteBuildCli $ApprovedBuildRequest
+```
+
+```sh
+"$APPROVED_NODE" "$APPROVED_STATIC_SITE_BUILD_CLI" "$APPROVED_BUILD_REQUEST"
+```
+
 Give the build a private candidate parent outside the source checkout.
 The profile pins the runtime, native tool files, recipe identity and material inputs.
 
@@ -18,7 +29,8 @@ Set the build request's `source.paths` to cover the selected commit's complete W
 - Include `package.json`, `package-lock.json`, `.npmrc`, `patches`, `vite.config.mjs`, and `LICENSE`.
 - Include the production validators' configuration files `.htmlvalidate.json`, `.stylelintrc.json`, and `eslint.config.js`.
 - Include the committed compiler and generated-asset verifier modules under `util`.
-  For ZIP qualification, include the packager, writer, and Python verifier with their local imports, including `packages/static-site-build/candidate-files.mjs`.
+  For ZIP qualification, include `util/packageSealedStaticSite.mjs`, `util/writeVerifiedZip.mjs`, and `util/verify_release_zip.py`.
+  Include the packager and writer's local imports, including `packages/static-site-build/candidate-files.mjs`.
 
 The production controller supplies the pinned Node, npm, Vite compiler adapter, AWS handoff contract, and independent attestation operation.
 The sealed recipe gives application and worker JavaScript content-versioned paths under `js/` and `assets/`.

@@ -49,7 +49,6 @@
     "prebuild": "npm run format:app:check && npm run lint:app",
     "build": "npm run build:local",
     "build:local": "vite build --mode production",
-    "build:release": "node packages/static-site-build/cli.mjs",
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
     "test": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js",

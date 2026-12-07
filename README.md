@@ -119,10 +119,10 @@ For opt-in dependency views and affected Jest feedback, see [Dependency graphs a
 ### Build and package a release
 
 Use the [shared static-site build instructions](packages/static-site-build/README.md) to prepare the approved build request for a reviewed signed commit.
-Use the release result's candidate root and both digests in packaging and publication.
+Invoke the approved controller by absolute path as described there.
+Use its release result's candidate root and both digests in packaging and publication.
 
 ```sh
-npm run build:release -- approved-build-request.json
 node util/verifyGeneratedRepositoryJson.mjs --public-root "<candidate-root>/dist" --release-manifest "<candidate-root>/release-manifest.json"
 npm run zip -- "<candidate-root>" "<manifest-sha256>" "<evidence-sha256>" "webvowl-<revision>.zip"
 ```

@@ -161,6 +161,10 @@ jobs:
         run: npm run build:local
       - name: Require every owned physical, logical and generated JSON document
         run: node util/verifyGeneratedRepositoryJson.mjs --public-root deploy --vite-manifest deploy/.vite/webvowl-generated-assets.json
+      - name: Copy Vite-owned bytes into an unsigned CI fixture
+        run: node util/createGeneratedJsonCiFixture.mjs deploy deploy/.vite/webvowl-generated-assets.json "${{ runner.temp }}/webvowl-ci-release-fixture"
+      - name: Check generated JSON through the private release manifest interface
+        run: node util/verifyGeneratedRepositoryJson.mjs --public-root "${{ runner.temp }}/webvowl-ci-release-fixture/dist" --release-manifest "${{ runner.temp }}/webvowl-ci-release-fixture/release-manifest.json"
 
   application:
     needs: [scope, corpus]

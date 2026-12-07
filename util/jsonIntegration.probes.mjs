@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -113,52 +120,61 @@ test("bundled coverage requires each path once and a successful repository resul
 test("the post-build CLI refuses bad JSON in either explicit build layout", async () => {
   const scratch = await mkdtemp(join(tmpdir(), "webvowl-json-output-"));
   try {
-    const root = join(scratch, "dist");
+    const root = join(scratch, "vite-output");
     const asset = "data/new_ontology.json";
     await mkdir(join(root, "data"), { recursive: true });
+    await mkdir(join(root, ".vite"));
     const invalid = '{ "value": }\n';
     await writeFile(join(root, asset), invalid);
+    await writeFile(join(root, "operator.txt"), "unowned");
     const sha256 = createHash("sha256").update(invalid).digest("hex");
-    for (const [option, manifest] of [
-      [
-        "--release-manifest",
-        {
-          schemaVersion: 1,
-          siteId: "webvowl",
-          files: [
-            {
-              path: asset,
-              size: Buffer.byteLength(invalid),
-              sha256,
-              contentType: "application/json",
-              contentEncoding: null,
-              contentDisposition: "inline",
-              cacheClass: "revalidate",
-              references: [],
-            },
-          ],
-        },
-      ],
-      [
-        "--vite-manifest",
+    const viteManifest = join(root, ".vite", "webvowl-generated-assets.json");
+    await writeFile(
+      viteManifest,
+      JSON.stringify(
         {
           schemaVersion: 2,
           files: [asset],
           hashes: { [asset]: sha256 },
           directories: ["data"],
         },
-      ],
+        null,
+        2,
+      ) + "\n",
+    );
+    const fixture = join(scratch, "ci-release-fixture");
+    const fixtureRoot = join(fixture, "dist");
+    const fixtureManifest = join(fixture, "release-manifest.json");
+    await runNode(process.execPath, [
+      "util/createGeneratedJsonCiFixture.mjs",
+      root,
+      viteManifest,
+      fixture,
+    ]);
+    assert.deepEqual((await readdir(fixture)).sort(), [
+      "dist",
+      "release-manifest.json",
+    ]);
+    assert.deepEqual(await readdir(fixtureRoot), ["data"]);
+    assert.equal(await readFile(join(fixtureRoot, asset), "utf8"), invalid);
+    const copied = JSON.parse(await readFile(fixtureManifest, "utf8"));
+    assert.equal(copied.siteId, "webvowl-ci-fixture");
+    assert.deepEqual(
+      copied.files.map(({ path, sha256 }) => [path, sha256]),
+      [[asset, sha256]],
+    );
+    for (const [publicRoot, option, manifestPath] of [
+      [root, "--vite-manifest", viteManifest],
+      [fixtureRoot, "--release-manifest", fixtureManifest],
     ]) {
-      const manifestPath = join(scratch, option.slice(2) + ".json");
       const run = () =>
         runNode(process.execPath, [
           "util/verifyGeneratedRepositoryJson.mjs",
           "--public-root",
-          root,
+          publicRoot,
           option,
           manifestPath,
         ]);
-      await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
       await assert.rejects(
         run,
         /JSON Quality contract failed for data\/new_ontology\.json/u,
@@ -166,10 +182,7 @@ test("the post-build CLI refuses bad JSON in either explicit build layout", asyn
       await writeFile(manifestPath, '{ "schemaVersion": }\n');
       await assert.rejects(
         run,
-        new RegExp(
-          `JSON Quality contract failed for ${option.slice(2)}\\.json`,
-          "u",
-        ),
+        /JSON Quality contract failed for (?:release-manifest|webvowl-generated-assets)\.json/u,
       );
     }
   } finally {

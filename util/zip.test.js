@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { qualifyZip } from "./packageSealedStaticSite.mjs";
-import { writeVerifiedArchive } from "./zip.mjs";
+import { writeVerifiedArchive } from "./writeVerifiedZip.mjs";
 
 const execFileAsync = promisify(execFile);
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");

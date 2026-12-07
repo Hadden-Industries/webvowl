@@ -76,6 +76,8 @@ From outside the checkout, run `npm --prefix <absolute-repository-root> run chec
 
 The JSON job runs on the policy-selected Ubuntu runner and Windows 2025.
 It runs the focused probes, builds with `npm run build:local`, then invokes [the post-build verifier](../util/verifyGeneratedRepositoryJson.mjs).
+CI also copies the hash-verified Vite-owned bytes into a private, unsigned fixture and runs the same verifier with its `--release-manifest` input.
+The fixture exercises the sealed layout's JSON contract and carries no release evidence or publication authority.
 Run those steps from the repository root to reproduce the JSON job locally.
 
 ```sh

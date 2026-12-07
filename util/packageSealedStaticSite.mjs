@@ -5,7 +5,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import { inventoryPublicFiles } from "../packages/static-site-build/candidate-files.mjs";
-import { writeVerifiedArchive } from "./zip.mjs";
+import { writeVerifiedArchive } from "./writeVerifiedZip.mjs";
 
 const zipCheckId = "webvowl-zip-parity";
 const sha256Pattern = /^[a-f0-9]{64}$/u;
