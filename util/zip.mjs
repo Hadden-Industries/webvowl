@@ -150,65 +150,74 @@ export const readGitMetadata = async (repository, revision = "HEAD") => {
   };
 };
 
+/** Write and independently read back a ZIP before replacing its destination. */
+export async function writeVerifiedArchive(
+  outputPath,
+  stage,
+  { python = requirePythonReadback(), signal, approve } = {},
+) {
+  const temporaryPath = join(
+    dirname(outputPath),
+    `webvowl-${randomUUID()}.pending.zip`,
+  );
+  const file = await open(temporaryPath, "wx", 0o600);
+  let published = false;
+  try {
+    const byteCount = await writeArchive(file, stage, signal);
+    signal?.throwIfAborted();
+    const verifiedVersion = lstatSync(temporaryPath, { bigint: true });
+    if (!verifiedVersion.isFile() || verifiedVersion.size !== BigInt(byteCount))
+      throw new Error("ZIP candidate is not a complete regular file");
+    const archiveSha256 = await verifyArchive(
+      python,
+      temporaryPath,
+      stage.entries,
+      signal,
+    );
+    const archive = { byteCount, archiveSha256 };
+    await approve?.(archive);
+    await waitForSignal();
+    signal?.throwIfAborted();
+    if (
+      !sameFileVersion(
+        lstatSync(temporaryPath, { bigint: true }),
+        verifiedVersion,
+      )
+    )
+      throw new Error("ZIP candidate changed before publication");
+    // Keep an existing archive until the verified replacement is ready.
+    renameSync(temporaryPath, outputPath);
+    published = true;
+    return archive;
+  } finally {
+    await file.close();
+    if (!published) await rm(temporaryPath, { force: true });
+  }
+}
+
 /** Publish only an independently verified ZIP of the current production build. */
 export const createProjectArchive = async (repository, { signal } = {}) => {
   const stage = await createReleaseStage(repository, { signal });
   try {
-    const python = requirePythonReadback();
     const { branch, shortSha } = await readGitMetadata(
       repository,
       stage.sourceRevision,
     );
     const archiveName = buildArchiveName(branch, shortSha);
     const outputPath = resolve(repository, archiveName);
-    const temporaryPath = join(
-      dirname(outputPath),
-      `webvowl-${randomUUID()}.pending.zip`,
-    );
-    const file = await open(temporaryPath, "wx", 0o600);
-    let published = false;
-    try {
-      const byteCount = await writeArchive(file, stage, signal);
-      signal?.throwIfAborted();
-      const verifiedVersion = lstatSync(temporaryPath, { bigint: true });
-      if (
-        !verifiedVersion.isFile() ||
-        verifiedVersion.size !== BigInt(byteCount)
-      )
-        throw new Error("ZIP candidate is not a complete regular file");
-      const archiveSha256 = await verifyArchive(
-        python,
-        temporaryPath,
-        stage.entries,
-        signal,
-      );
-      stage.assertCurrent();
-      await waitForSignal();
-      signal?.throwIfAborted();
-      if (
-        !sameFileVersion(
-          lstatSync(temporaryPath, { bigint: true }),
-          verifiedVersion,
-        )
-      )
-        throw new Error("ZIP candidate changed before publication");
-      // Native replacement preserves the previous archive until the verified file is ready.
-      renameSync(temporaryPath, outputPath);
-      published = true;
-      return {
-        archiveName,
-        byteCount,
-        outputPath,
-        sourceRevision: stage.sourceRevision,
-        sourceInputSha256: stage.sourceInputSha256,
-        compilerInputSha256: stage.compilerInputSha256,
-        manifestSha256: stage.manifestSha256,
-        archiveSha256,
-      };
-    } finally {
-      await file.close();
-      if (!published) await rm(temporaryPath, { force: true });
-    }
+    const archive = await writeVerifiedArchive(outputPath, stage, {
+      signal,
+      approve: stage.assertCurrent,
+    });
+    return {
+      archiveName,
+      ...archive,
+      outputPath,
+      sourceRevision: stage.sourceRevision,
+      sourceInputSha256: stage.sourceInputSha256,
+      compilerInputSha256: stage.compilerInputSha256,
+      manifestSha256: stage.manifestSha256,
+    };
   } finally {
     await stage.cleanup();
   }

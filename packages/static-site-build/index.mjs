@@ -309,7 +309,16 @@ async function loadDriver(request) {
   if (typeof module.createDriver !== "function") {
     throw new Error("The approved module does not export createDriver.");
   }
-  return module.createDriver(request, {
+  const driverRequest = {
+    ...request,
+    profile: {
+      ...request.profile,
+      inputs: request.profile.inputs.filter(
+        ({ id }) => id !== "release-attestor-settings",
+      ),
+    },
+  };
+  return module.createDriver(driverRequest, {
     attest: (job) => attestWithApprovedTool(request.profile, job),
   });
 }
@@ -317,11 +326,15 @@ async function loadDriver(request) {
 async function attestWithApprovedTool(profile, job) {
   const node = profile.inputs.find(({ id }) => id === "node");
   const signer = profile.inputs.find(({ id }) => id === "release-attestor");
+  const settings = profile.inputs.find(
+    ({ id }) => id === "release-attestor-settings",
+  );
   if (
     !node ||
     !signer ||
     node.kind === "directory" ||
-    signer.kind === "directory"
+    signer.kind === "directory" ||
+    settings?.kind === "directory"
   ) {
     throw new Error(
       "The controller must pin the Node executable and detached attestation tool.",
@@ -338,6 +351,20 @@ async function attestWithApprovedTool(profile, job) {
     ],
     {
       encoding: "buffer",
+      env: {
+        ...Object.fromEntries(
+          [
+            "SystemRoot",
+            "ProgramData",
+            "USERPROFILE",
+            "USERNAME",
+            "SSH_AUTH_SOCK",
+          ].flatMap((name) =>
+            process.env[name] ? [[name, process.env[name]]] : [],
+          ),
+        ),
+        ...(settings ? { STATIC_SITE_LOCAL_SIGNER_CONFIG: settings.path } : {}),
+      },
       signal: job.signal,
       windowsHide: true,
       cwd: dirname(signer.path),
@@ -434,11 +461,15 @@ export async function buildStaticSite(request, { signal } = {}) {
     const manifestPath = join(pending, "release-manifest.json");
     const evidencePath = join(pending, "release-evidence.json");
     const productEvidence = join(pending, "product-evidence");
+    await freezeOutput(recipeRoot, publicRoot, declarations, files);
+    await writeFile(manifestPath, manifestBytes, { flag: "wx" });
     const { checks, receipts, nativeReceipts } = await productChecks(
       driver,
       {
         ...job,
+        publicRoot,
         files,
+        manifestPath,
         manifestSha256,
         siteId: request.siteId,
       },
@@ -464,8 +495,6 @@ export async function buildStaticSite(request, { signal } = {}) {
     for (const bytes of receipts.values()) {
       verifyDocument(schemas, "product-receipt.schema.json", bytes);
     }
-    await freezeOutput(recipeRoot, publicRoot, declarations, files);
-    await writeFile(manifestPath, manifestBytes, { flag: "wx" });
     await writeFile(evidencePath, evidenceBytes, { flag: "wx" });
     if (receipts.size) {
       await mkdir(productEvidence);

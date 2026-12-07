@@ -222,8 +222,20 @@ function driver({
         },
       ];
     },
-    async qualify({ privateRoot, files, manifestSha256 }) {
+    async qualify({
+      privateRoot,
+      publicRoot: frozenRoot,
+      files,
+      manifestPath,
+      manifestSha256,
+    }) {
       if (fail) throw new Error("Independent product check refused.");
+      assert.notEqual(frozenRoot, publicRoot);
+      assert.equal(digest(await readFile(manifestPath)), manifestSha256);
+      assert.equal(
+        digest(await readFile(join(frozenRoot, "index.html"))),
+        files[0].sha256,
+      );
       const receiptPath = join(privateRoot, "viewer-proof.json");
       await writeFile(receiptPath, JSON.stringify(files));
       return [

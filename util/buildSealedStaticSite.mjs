@@ -24,6 +24,7 @@ import { promisify } from "node:util";
 
 const execute = promisify(execFile);
 const driver = fileURLToPath(import.meta.url);
+const versionedJavaScript = /^(?:js|assets)\/[^/]+-[a-f0-9]{16}\.js$/u;
 const mediaTypes = new Map([
   [".css", "text/css; charset=utf-8"],
   [".html", "text/html; charset=utf-8"],
@@ -142,6 +143,34 @@ function addPublicUrl(references, host, value) {
   if (member && member !== host) references.add(member);
 }
 
+function versionJavaScript(config) {
+  const application = config.build?.rolldownOptions;
+  const worker = config.worker?.rolldownOptions;
+  const output = (directory, existing) => ({
+    ...existing,
+    hashCharacters: "hex",
+    entryFileNames: `${directory}/[name]-[hash:16].js`,
+    chunkFileNames: `${directory}/[name]-[hash:16].js`,
+  });
+  return {
+    ...config,
+    build: {
+      ...config.build,
+      rolldownOptions: {
+        ...application,
+        output: output("js", application?.output),
+      },
+    },
+    worker: {
+      ...config.worker,
+      rolldownOptions: {
+        ...worker,
+        output: output("assets", worker?.output),
+      },
+    },
+  };
+}
+
 async function publicReferences(root, output, paths, chunks, require) {
   const members = new Set(paths);
   for (const required of ["index.html", "data/new_ontology.json"]) {
@@ -240,7 +269,7 @@ async function compile(requestPath) {
   const chunks = new Map();
   const completedOutput = await compileModule.buildCapturedVite(
     source,
-    loaded.config,
+    versionJavaScript(loaded.config),
     signal,
     build,
     (path, moduleIds, targets) => {
@@ -271,6 +300,15 @@ async function compile(requestPath) {
       throw new Error(`Unexpected compiler output: ${name}`);
     }
   }
+  const immutable = manifest.files.filter((path) => {
+    if (!chunks.has(path)) return false;
+    if (!versionedJavaScript.test(path)) {
+      throw new Error(
+        `WebVOWL JavaScript output lacks a versioned path: ${path}`,
+      );
+    }
+    return true;
+  });
   await writeFile(
     reportPath,
     JSON.stringify({
@@ -278,6 +316,7 @@ async function compile(requestPath) {
       ownershipManifestSha256: manifestSha256,
       hashes: manifest.hashes,
       paths: manifest.files,
+      immutable,
       references: await publicReferences(
         root,
         output,
@@ -301,6 +340,9 @@ export function createDriver(request, tools) {
   const profile = request.profile;
   const node = pinnedPath(profile, "node");
   const npm = pinnedPath(profile, "npm-cli");
+  const zipPython = request.requiredChecks.includes("webvowl-zip-parity")
+    ? pinnedPath(profile, "python")
+    : undefined;
   const npmInstallation = profile.inputs.find(
     (entry) => entry.id === "npm-installation",
   );
@@ -359,6 +401,7 @@ export function createDriver(request, tools) {
       );
       await runNode(node, [driver, "--compile", compileRequest], job, env);
       const output = JSON.parse(await readFile(reportPath, "utf8"));
+      const immutable = new Set(output.immutable);
       for (const name of output.paths) {
         const from = join(output.compilerOutput, name);
         const to = join(job.publicRoot, name);
@@ -370,7 +413,7 @@ export function createDriver(request, tools) {
         contentType: contentType(path),
         contentEncoding: null,
         contentDisposition: "inline",
-        cacheClass: "revalidate",
+        cacheClass: immutable.has(path) ? "immutable" : "revalidate",
         references: output.references[path],
       }));
     },
@@ -399,7 +442,7 @@ export function createDriver(request, tools) {
         }) + "\n",
         { flag: "wx" },
       );
-      return [
+      const checks = [
         {
           name: "webvowl-site-build",
           status: "passed",
@@ -407,6 +450,23 @@ export function createDriver(request, tools) {
           receiptPath,
         },
       ];
+      if (zipPython) {
+        const { stdout } = await runNode(
+          node,
+          [
+            join(job.sourceRoot, "util", "packageSealedStaticSite.mjs"),
+            "--qualify",
+            dirname(job.manifestPath),
+            job.manifestSha256,
+            job.privateRoot,
+            zipPython,
+          ],
+          job,
+          commandEnvironment(job, node, join(job.privateRoot, "npm-cache")),
+        );
+        checks.push(JSON.parse(stdout));
+      }
+      return checks;
     },
     attest: tools.attest,
   };
