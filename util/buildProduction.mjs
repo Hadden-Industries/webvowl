@@ -16,6 +16,7 @@ import process from "node:process";
 import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
+import { buildCapturedVite } from "./capturedViteBuild.mjs";
 import { sameFileVersion } from "./dependency-graph.mjs";
 import { captureProductionSource } from "./releaseBuildSource.mjs";
 
@@ -75,83 +76,6 @@ async function publishReceipt(source, completedOutput, signal) {
   }
 }
 
-function sourceBoundary(source, signal) {
-  return {
-    name: "webvowl-captured-compiler-inputs",
-    enforce: "pre",
-    load: {
-      order: "pre",
-      handler(id) {
-        signal.throwIfAborted();
-        source.assertCompilerInput(id);
-      },
-    },
-    generateBundle: {
-      order: "pre",
-      handler(_options, bundle) {
-        signal.throwIfAborted();
-        const root = this.environment.config.root;
-        for (const entry of Object.values(bundle)) {
-          if (entry.type === "chunk") {
-            for (const id of entry.moduleIds) source.assertCompilerInput(id);
-          } else {
-            for (const name of entry.originalFileNames ?? [])
-              source.assertCompilerInput(resolve(root, name));
-          }
-        }
-      },
-    },
-  };
-}
-
-async function buildCapturedVite(source, configuration, signal) {
-  const plugins = (configuration.plugins ?? []).flat(Infinity);
-  const owners = plugins.filter(
-    (plugin) => plugin?.name === "webvowl-generated-asset-cleanup",
-  );
-  if (
-    owners.length !== 1 ||
-    typeof owners[0].api?.observeCapturedBuild !== "function"
-  )
-    throw new Error(
-      "Captured Vite configuration requires one generated asset owner",
-    );
-  const completedOutput = owners[0].api.observeCapturedBuild(source, signal);
-  const worker = configuration.worker ?? {};
-  const assetInlining = configuration.build?.assetsInlineLimit;
-  const observeAssets =
-    assetInlining === undefined || typeof assetInlining === "function";
-  const { build } = await import("vite");
-  signal.throwIfAborted();
-  await build({
-    ...configuration,
-    root: resolve(source.directory, configuration.root ?? "."),
-    mode: "production",
-    configFile: false,
-    plugins: [sourceBoundary(source, signal), ...plugins],
-    worker: {
-      ...worker,
-      plugins: () => [
-        sourceBoundary(source, signal),
-        ...(worker.plugins?.() ?? []),
-      ],
-    },
-    build: {
-      ...configuration.build,
-      ...(observeAssets
-        ? {
-            assetsInlineLimit(file, bytes) {
-              source.verifyCompilerAsset(file, bytes);
-              return assetInlining?.(file, bytes);
-            },
-          }
-        : {}),
-      outDir: join(source.repository, "deploy"),
-    },
-  });
-  await publishReceipt(source, completedOutput, signal);
-}
-
 function isOrdinaryProduction(args) {
   return (
     (args.length === 0 ||
@@ -208,7 +132,7 @@ export async function buildCapturedProduction(repository, options = {}) {
     });
     if (!source) return false;
     process.chdir(source.directory);
-    const { loadConfigFromFile } = await import("vite");
+    const { build, loadConfigFromFile } = await import("vite");
     const configPath = join(source.directory, "vite.config.mjs");
     source.assertCompilerInput(configPath);
     const loaded = await loadConfigFromFile(
@@ -234,7 +158,13 @@ export async function buildCapturedProduction(repository, options = {}) {
         "Vite configuration did not import the captured generated asset owner",
       );
     signal.throwIfAborted();
-    await buildCapturedVite(source, loaded.config, signal);
+    const completedOutput = await buildCapturedVite(
+      source,
+      loaded.config,
+      signal,
+      build,
+    );
+    await publishReceipt(source, completedOutput, signal);
     return true;
   } catch (error) {
     signal.throwIfAborted();

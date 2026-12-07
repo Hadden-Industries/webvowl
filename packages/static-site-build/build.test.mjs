@@ -1,0 +1,283 @@
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join, relative, sep } from "node:path";
+import process from "node:process";
+import test from "node:test";
+
+import { buildStaticSite } from "./index.mjs";
+
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+function findTool(name) {
+  const executable = name + (process.platform === "win32" ? ".exe" : "");
+  const tool = process.env.PATH?.split(delimiter)
+    .map((part) => join(part, executable))
+    .find(existsSync);
+  assert.ok(tool, `The signed source fixture requires ${executable}.`);
+  return realpath(tool);
+}
+
+async function fixture(t) {
+  const parent = await realpath(tmpdir());
+  const scratch = await mkdtemp(join(parent, "static-build-test-"));
+  t.after(async () => {
+    const name = relative(parent, await realpath(scratch));
+    assert.ok(name.startsWith("static-build-test-") && !name.includes(sep));
+    await rm(scratch, { recursive: true, force: false });
+  });
+  const repository = join(scratch, "repo");
+  const candidateParent = join(scratch, "candidates");
+  const contract = join(scratch, "contract");
+  await Promise.all(
+    [repository, candidateParent, contract].map((path) => mkdir(path)),
+  );
+  const gitExecutable = await findTool("git");
+  const signingProgram = await findTool("ssh-keygen");
+  const node = await realpath(process.execPath);
+  const key = join(scratch, "fixture-key");
+  const allowedSignersFile = join(scratch, "allowed-signers");
+  const globalConfig = join(scratch, "empty-git-config");
+  await writeFile(globalConfig, "");
+  const env = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: globalConfig,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+  };
+  const git = (...args) =>
+    execFileSync(
+      gitExecutable,
+      [
+        "-C",
+        repository,
+        "-c",
+        "user.name=Static build fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "-c",
+        "gpg.format=ssh",
+        "-c",
+        `gpg.ssh.program=${signingProgram}`,
+        "-c",
+        `user.signingKey=${key}`,
+        ...args,
+      ],
+      { env, encoding: "utf8", windowsHide: true },
+    ).trim();
+  execFileSync(signingProgram, ["-q", "-t", "ed25519", "-N", "", "-f", key], {
+    windowsHide: true,
+  });
+  await writeFile(
+    allowedSignersFile,
+    "fixture@example.test " + (await readFile(key + ".pub", "utf8")),
+  );
+  const [, fingerprint] = execFileSync(signingProgram, ["-lf", key + ".pub"], {
+    encoding: "utf8",
+    windowsHide: true,
+  }).split(/\s+/u);
+  git("init", "--quiet");
+  const index = join(repository, "index.html");
+  await writeFile(index, "selected source");
+  git("add", "index.html");
+  git("commit", "-S", "--quiet", "-m", "Record selected fixture bytes");
+  const selected = git("rev-parse", "HEAD");
+  assert.equal(
+    git(
+      "-c",
+      `gpg.ssh.allowedSignersFile=${allowedSignersFile}`,
+      "log",
+      "-1",
+      "--format=%G? %GF",
+      selected,
+    ),
+    `G ${fingerprint}`,
+  );
+  await writeFile(index, "newer source");
+  git("add", "index.html");
+  git("commit", "-S", "--quiet", "-m", "Record a later fixture commit");
+  await writeFile(index, "dirty checkout");
+
+  const schemas = {};
+  for (const name of [
+    "product-receipt.schema.json",
+    "release-evidence.schema.json",
+    "release-manifest.schema.json",
+  ]) {
+    const bytes = JSON.stringify({ type: "object", title: name }) + "\n";
+    await writeFile(join(contract, name), bytes);
+    schemas[name] = digest(bytes);
+  }
+  const descriptor =
+    JSON.stringify({
+      schemaVersion: 1,
+      semantics: {
+        dispositionParameterNames: "case-insensitive-unique",
+        productEvidenceDirectory: "product-evidence",
+        productReceiptSuffix: ".json",
+        nativeReceiptSuffix: ".native",
+      },
+      schemas,
+    }) + "\n";
+  await writeFile(join(contract, "contract.json"), descriptor);
+  return {
+    candidateParent,
+    contract: { directory: contract, sha256: digest(descriptor) },
+    siteId: "example-site",
+    policyRevision: "fixture-v1",
+    sourceRepository: "https://example.test/selected-site",
+    sourceReviewSha256: digest("reviewed fixture"),
+    recipeSha256: digest("recipe fixture"),
+    builderId: "fixture-builder",
+    buildType: "https://example.test/build/v1",
+    requiredChecks: ["fixture-viewer"],
+    source: {
+      repository,
+      commit: selected,
+      paths: ["index.html"],
+      gitExecutable,
+      allowedSignersFile,
+      signingProgram,
+      sourceSigners: [fingerprint],
+    },
+    profile: {
+      nodeVersion: process.version,
+      platform: process.platform,
+      architecture: process.arch,
+      inputs: [
+        { id: "node", path: node, sha256: await readFile(node).then(digest) },
+      ],
+    },
+  };
+}
+
+function driver({ fail = false, changeAfterCheck = false } = {}) {
+  let publicRoot;
+  return {
+    async runRecipe(job) {
+      publicRoot = job.publicRoot;
+      const source = await readFile(join(job.sourceRoot, "index.html"));
+      await writeFile(join(job.publicRoot, "index.html"), source);
+      return [
+        {
+          path: "index.html",
+          contentType: "text/html; charset=utf-8",
+          contentEncoding: null,
+          contentDisposition: "inline",
+          cacheClass: "revalidate",
+          references: [],
+        },
+      ];
+    },
+    async qualify({ privateRoot, files, manifestSha256 }) {
+      if (fail) throw new Error("Independent product check refused.");
+      const receiptPath = join(privateRoot, "viewer-proof.json");
+      await writeFile(receiptPath, JSON.stringify(files));
+      return [
+        {
+          name: "fixture-viewer",
+          status: "passed",
+          releaseManifestSha256: manifestSha256,
+          receiptPath,
+        },
+      ];
+    },
+    async attest({
+      manifestPath,
+      evidencePath,
+      manifestSha256,
+      evidenceSha256,
+    }) {
+      assert.equal(digest(await readFile(manifestPath)), manifestSha256);
+      assert.equal(digest(await readFile(evidencePath)), evidenceSha256);
+      if (changeAfterCheck)
+        await writeFile(join(publicRoot, "index.html"), "changed");
+      // Only a test of the issuer interface. The publication verifier will reject it.
+      return Buffer.from('{"syntheticTestOnly":true}\n');
+    },
+  };
+}
+
+test("one signed local commit produces the same sealed public bytes in concurrent attempts", async (t) => {
+  const request = await fixture(t);
+  const [first, second] = await Promise.all([
+    buildStaticSite(request, driver()),
+    buildStaticSite(request, driver()),
+  ]);
+  assert.notEqual(first.candidateRoot, second.candidateRoot);
+  assert.equal(first.manifestSha256, second.manifestSha256);
+  const publicFile = (build) => join(build.candidateRoot, "dist", "index.html");
+  assert.equal(await readFile(publicFile(first), "utf8"), "selected source");
+  assert.equal(await readFile(publicFile(second), "utf8"), "selected source");
+  const manifest = JSON.parse(
+    await readFile(join(first.candidateRoot, "release-manifest.json")),
+  );
+  assert.equal(manifest.files[0].sha256, digest("selected source"));
+  assert.equal(
+    await readFile(join(request.source.repository, "index.html"), "utf8"),
+    "dirty checkout",
+  );
+  const evidence = JSON.parse(
+    await readFile(join(first.candidateRoot, "release-evidence.json")),
+  );
+  assert.equal(evidence.sourceCommit, request.source.commit);
+  assert.equal(evidence.sourceSigner, request.source.sourceSigners[0]);
+  assert.equal(
+    evidence.checks["fixture-viewer"].releaseManifestSha256,
+    first.manifestSha256,
+  );
+  const receiptHash = evidence.checks["fixture-viewer"].receiptSha256;
+  const receiptBytes = await readFile(
+    join(first.candidateRoot, "product-evidence", receiptHash + ".json"),
+  );
+  assert.equal(digest(receiptBytes), receiptHash);
+  const proof = JSON.parse(receiptBytes);
+  assert.equal(proof.checkId, "fixture-viewer");
+  const nativeReceipt = await readFile(
+    join(
+      first.candidateRoot,
+      "product-evidence",
+      proof.nativeReceiptSha256 + ".native",
+    ),
+  );
+  assert.equal(digest(nativeReceipt), proof.nativeReceiptSha256);
+  assert.deepEqual((await readdir(request.candidateParent)).length, 2);
+});
+
+test("refusing the signer, verdict or exact bytes preserves the previous candidate", async (t) => {
+  const request = await fixture(t);
+  const previous = await buildStaticSite(request, driver());
+  const wrongSigner = {
+    ...request,
+    source: {
+      ...request.source,
+      sourceSigners: ["SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],
+    },
+  };
+  await assert.rejects(() => buildStaticSite(wrongSigner, driver()), /sign/i);
+  await assert.rejects(
+    () => buildStaticSite(request, driver({ fail: true })),
+    /product check refused/u,
+  );
+  await assert.rejects(
+    () => buildStaticSite(request, driver({ changeAfterCheck: true })),
+    /Candidate bytes changed/u,
+  );
+  assert.equal((await readdir(request.candidateParent)).length, 1);
+  assert.equal(
+    await readFile(join(previous.candidateRoot, "dist", "index.html"), "utf8"),
+    "selected source",
+  );
+});

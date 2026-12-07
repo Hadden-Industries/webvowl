@@ -1,0 +1,20 @@
+{
+  "name": "@hadden-industries/static-site-build",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "exports": "./index.mjs",
+  "bin": {
+    "build-static-site": "./cli.mjs"
+  },
+  "files": [
+    "candidate-files.mjs",
+    "cli.mjs",
+    "index.mjs",
+    "signed-source.mjs"
+  ],
+  "engines": {
+    "node": ">=26.14.0"
+  }
+}
