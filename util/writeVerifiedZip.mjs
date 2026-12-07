@@ -5,7 +5,7 @@ import { createReadStream, lstatSync, renameSync } from "node:fs";
 import { open, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { setImmediate as waitForSignal } from "node:timers/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { ZipArchive } from "archiver";
@@ -130,12 +130,13 @@ export async function writeVerifiedArchive(
 ) {
   const temporaryPath = join(
     dirname(outputPath),
-    `webvowl-${randomUUID()}.pending.zip`,
+    `.webvowl-${randomUUID()}.zip.pending`,
   );
   const file = await open(temporaryPath, "wx", 0o600);
   let published = false;
   try {
     const byteCount = await writeArchive(file, stage, signal);
+    await file.close();
     signal?.throwIfAborted();
     const verifiedVersion = lstatSync(temporaryPath, { bigint: true });
     if (!verifiedVersion.isFile() || verifiedVersion.size !== BigInt(byteCount))
@@ -148,17 +149,30 @@ export async function writeVerifiedArchive(
     );
     const archive = { byteCount, archiveSha256 };
     await approve?.(archive);
-    await waitForSignal();
-    signal?.throwIfAborted();
-    if (
-      !sameFileVersion(
-        lstatSync(temporaryPath, { bigint: true }),
-        verifiedVersion,
-      )
-    )
-      throw new Error("ZIP candidate changed before publication");
     // Keep an existing archive until the verified replacement is ready.
-    renameSync(temporaryPath, outputPath);
+    for (let attempt = 0; ; attempt += 1) {
+      signal?.throwIfAborted();
+      if (
+        !sameFileVersion(
+          lstatSync(temporaryPath, { bigint: true }),
+          verifiedVersion,
+        )
+      )
+        throw new Error("ZIP candidate changed before publication");
+      try {
+        renameSync(temporaryPath, outputPath);
+        break;
+      } catch (error) {
+        if (
+          process.platform !== "win32" ||
+          !["EBUSY", "EPERM"].includes(error.code) ||
+          attempt >= 7
+        )
+          throw error;
+        // Windows scanners can briefly hold the completed archive after readback.
+        await delay(Math.min(50 * 2 ** attempt, 500), undefined, { signal });
+      }
+    }
     published = true;
     return archive;
   } finally {

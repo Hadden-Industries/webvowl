@@ -191,6 +191,21 @@ export function createDriver(request) {
       architecture: process.arch,
       inputs: [
         { id: "node", path: node, sha256: await readFile(node).then(digest) },
+        {
+          id: "git",
+          path: gitExecutable,
+          sha256: await readFile(gitExecutable).then(digest),
+        },
+        {
+          id: "ssh-keygen",
+          path: signingProgram,
+          sha256: await readFile(signingProgram).then(digest),
+        },
+        {
+          id: "source-allowed-signers",
+          path: allowedSignersFile,
+          sha256: await readFile(allowedSignersFile).then(digest),
+        },
       ],
     },
   };
@@ -381,6 +396,18 @@ test("the public build entry refuses an unapproved driver, malformed manifest, a
     /outside the source checkout/u,
   );
   assert.deepEqual(await readdir(inside), []);
+});
+
+test("the builder refuses an unpinned Git executable before consulting it", async (t) => {
+  const request = await fixture(t);
+  const source = {
+    ...request.source,
+    gitExecutable: join(request.fixtureRoot, "unapproved-git"),
+  };
+  await assert.rejects(
+    () => buildStaticSite({ ...request, source }),
+    /pin the selected source verification input: git/u,
+  );
 });
 
 test("the builder can read a gitfile without using it as a working directory", async (t) => {

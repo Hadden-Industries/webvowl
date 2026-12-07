@@ -33,6 +33,9 @@ Set the build request's `source.paths` to cover the selected commit's complete W
   Include the packager and writer's local imports, including `packages/static-site-build/candidate-files.mjs`.
 
 The production controller supplies the pinned Node, npm, Vite compiler adapter, AWS handoff contract, and independent attestation operation.
+Pin the source verification inputs in the profile as `git`, `ssh-keygen` and `source-allowed-signers`.
+Their paths must match `source.gitExecutable`, `source.signingProgram` and `source.allowedSignersFile`.
+The runner validates the pins before invoking Git and uses a private copy of the exact approved signer list.
 The sealed recipe gives application and worker JavaScript content-versioned paths under `js/` and `assets/`.
 Only observed generated chunks with those names are immutable.
 The entry page and stable resources retain their public paths and revalidation policy.

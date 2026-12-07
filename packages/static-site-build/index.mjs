@@ -401,6 +401,24 @@ async function freezeOutput(recipeRoot, publicRoot, declarations, files) {
 export async function buildStaticSite(request, { signal } = {}) {
   requireReleaseIdentity(request);
   signal?.throwIfAborted();
+  const tooling = await verifyProfile(request.profile);
+  for (const [id, selected] of [
+    ["git", request.source.gitExecutable],
+    ["ssh-keygen", request.source.signingProgram],
+    ["source-allowed-signers", request.source.allowedSignersFile],
+  ]) {
+    const pinned = request.profile.inputs.find((entry) => entry.id === id);
+    if (
+      !pinned ||
+      pinned.kind === "directory" ||
+      !isAbsolute(selected) ||
+      resolve(selected) !== resolve(pinned.path)
+    ) {
+      throw new Error(
+        `The controller must pin the selected source verification input: ${id}.`,
+      );
+    }
+  }
   await regularPath(request.candidateParent, { directory: true });
   const parent = resolve(request.candidateParent);
   const protectedLocations = await protectedSourceLocations(request.source);
@@ -412,7 +430,6 @@ export async function buildStaticSite(request, { signal } = {}) {
     );
   }
   const schemas = await verifyContract(request.contract);
-  const tooling = await verifyProfile(request.profile);
   const driver = await loadDriver(request);
   const runnerSha256 = await runnerDigest();
   const attempt = await mkdtemp(join(parent, ".static-site-build-"));
@@ -430,7 +447,21 @@ export async function buildStaticSite(request, { signal } = {}) {
     await mkdir(recipeRoot);
     await mkdir(pending);
     await mkdir(publicRoot);
-    const source = await materializeSignedSource(request.source, sourceRoot);
+    const signerList = await readFile(request.source.allowedSignersFile);
+    const approvedSigners = request.profile.inputs.find(
+      ({ id }) => id === "source-allowed-signers",
+    );
+    if (digest(signerList) !== approvedSigners.sha256) {
+      throw new Error(
+        "The approved source signer list changed before capture.",
+      );
+    }
+    const allowedSignersFile = join(privateRoot, "source-allowed-signers");
+    await writeFile(allowedSignersFile, signerList, { flag: "wx" });
+    const source = await materializeSignedSource(
+      { ...request.source, allowedSignersFile },
+      sourceRoot,
+    );
     const buildInputsSha256 = digest(
       documentBytes({
         sourceSha256: source.sourceSha256,
