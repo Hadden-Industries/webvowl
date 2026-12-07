@@ -172,7 +172,6 @@ class OfflineTransport:
         assert {"--delete", "--invalidate-cloudfront", "--json"} <= set(command)
         assert not {
             "--force-delete-all",
-            "--dry-run",
             "--exclude",
             "--files-from",
         } & set(command)
@@ -185,6 +184,11 @@ class OfflineTransport:
     def run_standin_helper(self, command):
         payload = self.check_helper_command(command)
         assert payload == self.payload
+        dry_run = "--dry-run" in command
+        force = (
+            "--compare-mode" in command
+            and self.arg(command, "--compare-mode") == "force"
+        )
         transfers, deleted = [], []
         error = None
         if self.helper_exit:
@@ -196,13 +200,21 @@ class OfflineTransport:
                     "text/javascript; charset=utf-8" if name.endswith(".js") else None
                 )
                 obj = self.object(name, body, content_type)
-                skip = key in self.objects and self.objects[key]["body"] == body
-                if not skip:
+                skip = (
+                    not force
+                    and key in self.objects
+                    and self.objects[key]["body"] == body
+                )
+                if not skip and not dry_run:
                     self.objects[key] = obj
                 transfers.append(
                     {
                         "key": key,
-                        "action": "skipped" if skip else "uploaded",
+                        "action": "skipped"
+                        if skip
+                        else "would_upload"
+                        if dry_run
+                        else "uploaded",
                         "metadata": {
                             "content_type": {
                                 "value": content_type,
@@ -215,19 +227,22 @@ class OfflineTransport:
                     }
                 )
             candidates = sorted(self.objects.keys() & OBSOLETE.keys())
-            self.operations.append(("delete-request", candidates))
-            acknowledged = candidates[:1] if self.partial_delete else candidates
-            for key in acknowledged:
-                del self.objects[key]
-                deleted.append({"key": key, "action": "deleted"})
-            if self.partial_delete and len(acknowledged) < len(candidates):
-                error = {"phase": "s3_delete"}
+            if dry_run:
+                deleted = [{"key": key, "action": "would_delete"} for key in candidates]
+            else:
+                self.operations.append(("delete-request", candidates))
+                acknowledged = candidates[:1] if self.partial_delete else candidates
+                for key in acknowledged:
+                    del self.objects[key]
+                    deleted.append({"key": key, "action": "deleted"})
+                if self.partial_delete and len(acknowledged) < len(candidates):
+                    error = {"phase": "s3_delete"}
         result = completed(
             command,
             {
                 "schema_version": 1,
                 "status": "error" if error else "success",
-                "dry_run": False,
+                "dry_run": dry_run,
                 "destination": {
                     "bucket": BUCKET,
                     "prefix": self.reported_prefix,
@@ -236,6 +251,13 @@ class OfflineTransport:
                 "result": {
                     "transfers": transfers,
                     "deletions": deleted,
+                    "counts": {
+                        "would_upload": sum(
+                            transfer["action"] == "would_upload"
+                            for transfer in transfers
+                        ),
+                        "would_delete": len(deleted) if dry_run else 0,
+                    },
                     "cloudfront": {
                         "requested": True,
                         "status": self.invalidation_status,
@@ -424,11 +446,11 @@ class DeploymentWrapperTests(unittest.TestCase):
         )
         return sibling
 
-    def deploy(self, checkout, transport):
+    def deploy(self, checkout, transport, **options):
         output, errors = io.StringIO(), io.StringIO()
         try:
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-                status = upload_to_s3.deploy(checkout, run=transport.run)
+                status = upload_to_s3.deploy(checkout, run=transport.run, **options)
         finally:
             for owned in (transport.stage, transport.helper_snapshot):
                 if owned is not None:
@@ -564,8 +586,10 @@ class DeploymentWrapperTests(unittest.TestCase):
             return transport.run(command, **options)
 
         with (
-            patch.dict(
-                os.environ, {"PYTHONSAFEPATH": "1", "PYTHONPATH": str(operator)}
+            patch.object(
+                os,
+                "environ",
+                {**os.environ, "PYTHONSAFEPATH": "1", "PYTHONPATH": str(operator)},
             ),
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(evidence),
@@ -738,6 +762,95 @@ class DeploymentWrapperTests(unittest.TestCase):
             upload_to_s3._select_helper(checkout),
         ):
             self.fail("Changed runtime was admitted")
+
+        with (
+            patch.object(upload_to_s3, "HELPER_REVISION", assessed),
+            upload_to_s3._select_helper(checkout) as helper,
+        ):
+            self.assertEqual(
+                helper.entry_point.with_name(runtime.name).read_bytes(),
+                FIXTURE_AUTHORITY["scripts/_python_runtime.py"],
+            )
+        self.assertEqual(runtime.read_bytes(), b"# changed runtime authority\n")
+
+    def test_force_preview_keeps_the_stage_gate_and_does_not_change_the_mirror(self):
+        checkout = self.checkout()
+        transport = OfflineTransport()
+        before = dict(transport.objects)
+        status, output, errors = self.deploy(
+            checkout, transport, force=True, dry_run=True
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("2 uploads and 2 deletions proposed", output)
+        self.assertIn(f"compiler input SHA-256 {FIXTURE_COMPILER_INPUT}", errors)
+        self.assertEqual(transport.objects, before)
+        self.assertEqual(
+            [operation for operation, _ in transport.operations], ["helper"]
+        )
+
+    def test_discovers_the_helper_beside_the_main_checkout_from_a_worktree(self):
+        main = self.checkout()
+        worktree = main.parent / "worktrees" / "feature"
+        worktree.mkdir(parents=True)
+        common = main / ".git"
+        (worktree / ".git").write_text(
+            f"gitdir: {common}/worktrees/feature\n", encoding="utf-8"
+        )
+        with (
+            patch.object(subprocess, "check_output", return_value=f"{common}\n") as git,
+            upload_to_s3._select_helper(worktree) as helper,
+        ):
+            self.assertEqual(
+                helper.entry_point.read_bytes(),
+                FIXTURE_AUTHORITY["scripts/upload_to_s3.py"],
+            )
+        self.assertIn("--git-common-dir", git.call_args.args[0])
+        adjacent = worktree.parent / "amazon-aws"
+        (adjacent / ".git").mkdir(parents=True)
+        # A sparse supplier may have only its Git objects at the adjacent path.
+        with (
+            patch.object(subprocess, "check_output") as git,
+            patch.object(
+                upload_to_s3,
+                "_helper_inputs_at_revision",
+                return_value=FIXTURE_AUTHORITY,
+            ) as pinned,
+            upload_to_s3._select_helper(worktree) as helper,
+        ):
+            self.assertEqual(
+                helper.entry_point.read_bytes(),
+                FIXTURE_AUTHORITY["scripts/upload_to_s3.py"],
+            )
+        git.assert_not_called()
+        pinned.assert_called_once_with(adjacent.resolve())
+        with (
+            patch.object(subprocess, "check_output", return_value=f"{common}\n") as git,
+            patch.object(
+                upload_to_s3,
+                "_helper_inputs_at_revision",
+                side_effect=subprocess.CalledProcessError(128, ["git", "cat-file"]),
+            ) as pinned,
+            upload_to_s3._select_helper(worktree) as helper,
+        ):
+            self.assertEqual(
+                helper.entry_point.read_bytes(),
+                FIXTURE_AUTHORITY["scripts/upload_to_s3.py"],
+            )
+        self.assertIn("--git-common-dir", git.call_args.args[0])
+        pinned.assert_called_once_with(adjacent.resolve())
+
+    def test_supplier_snapshot_keeps_its_checkout_interpreter(self):
+        checkout = self.checkout()
+        sibling = checkout.parent / "amazon-aws"
+        executable = (
+            sibling
+            / ".venv"
+            / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        )
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+        with upload_to_s3._select_helper(checkout) as helper:
+            self.assertEqual(helper.interpreter, str(executable.resolve()))
 
     def test_byte_and_header_verification_are_independent(self):
         checkout = self.checkout()

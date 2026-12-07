@@ -49,6 +49,7 @@ class HelperSnapshot:
 
     entry_point: Path
     file_digests: tuple[tuple[str, str], ...]
+    interpreter: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,34 +99,129 @@ def _read_helper_input(path, maximum_bytes):
         return opened.read(maximum_bytes + 1)
 
 
+def _helper_checkouts(repository):
+    """Try the adjacent supplier before consulting the main checkout."""
+    sibling = (repository.parent / "amazon-aws").resolve()
+    yield sibling
+    if not (repository / ".git").exists():
+        return
+    try:
+        common = subprocess.check_output(
+            ["git", "-C", str(repository), "rev-parse", "--git-common-dir"],
+            encoding="utf-8",
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except OSError, subprocess.CalledProcessError:
+        return
+    main_repository = (repository / common).resolve().parent
+    fallback = (main_repository.parent / "amazon-aws").resolve()
+    if fallback != sibling:
+        yield fallback
+
+
+def _approved_helper_input(content, name):
+    digest, maximum_bytes = HELPER_INPUTS[name]
+    return (
+        content is not None
+        and len(content) <= maximum_bytes
+        and hashlib.sha256(content.replace(b"\r\n", b"\n")).hexdigest() == digest
+    )
+
+
+def _helper_inputs_at_revision(sibling):
+    """Read the assessed revision from local Git objects without moving the checkout."""
+    if not (sibling / ".git").exists():
+        return {}
+    command = ["git", "--no-replace-objects", "--no-lazy-fetch", "-C", str(sibling)]
+    toplevel = subprocess.check_output(
+        [*command, "rev-parse", "--show-toplevel"],
+        encoding="utf-8",
+        stderr=subprocess.PIPE,
+    ).strip()
+    if Path(toplevel).resolve() != sibling:
+        raise ValueError(
+            f"Git resolved the helper checkout to {toplevel!r} instead of {sibling}"
+        )
+    return {
+        name: subprocess.check_output(
+            [*command, "cat-file", "blob", f"{HELPER_REVISION}:{name}"],
+            stderr=subprocess.PIPE,
+        )
+        for name in HELPER_INPUTS
+    }
+
+
+def _verified_helper_inputs(sibling):
+    helper = sibling / "scripts/upload_to_s3.py"
+    inputs = {}
+    for name, (_, maximum_bytes) in HELPER_INPUTS.items():
+        content = _read_helper_input(sibling / name, maximum_bytes)
+        if not _approved_helper_input(content, name):
+            try:
+                inputs = _helper_inputs_at_revision(sibling)
+            except (OSError, subprocess.CalledProcessError) as error:
+                diagnostic = getattr(error, "stderr", None) or str(error)
+                if isinstance(diagnostic, bytes):
+                    diagnostic = diagnostic.decode("utf-8", errors="replace")
+                raise ValueError(
+                    f"S3 helper input {name} differs from assessed amazon-aws {HELPER_REVISION}. "
+                    f"Reading the pinned Git object failed: {diagnostic.strip()[:500]}"
+                ) from error
+            if inputs:
+                break
+            if not helper.is_file():
+                raise FileNotFoundError(f"Helper script not found at '{helper}'")
+            raise ValueError(
+                f"S3 helper input {name} differs from assessed amazon-aws {HELPER_REVISION}"
+            )
+        inputs[name] = content
+    for name, content in inputs.items():
+        if not _approved_helper_input(content, name):
+            raise ValueError(
+                f"S3 helper input {name} differs from assessed amazon-aws {HELPER_REVISION}"
+            )
+    return inputs
+
+
 @contextmanager
 def _select_helper(repository):
     """Own the verified supplier files for the lifetime of the invocation."""
-    sibling = (repository.parent / "amazon-aws").resolve()
-    helper = sibling / "scripts/upload_to_s3.py"
-    if not helper.is_file():
-        raise FileNotFoundError(f"Helper script not found at '{helper}'")
+    failures = []
+    for sibling in _helper_checkouts(repository):
+        try:
+            inputs = _verified_helper_inputs(sibling)
+        except (OSError, ValueError) as error:
+            failures.append(error)
+        else:
+            break
+    else:
+        if len(failures) == 1:
+            raise failures[0]
+        raise ValueError(
+            "No verified S3 helper is available. " + " ".join(map(str, failures))
+        )
+
     with tempfile.TemporaryDirectory(prefix="webvowl-s3-helper-") as owned:
         snapshot = Path(owned)
         file_digests = []
-        for name, (approved, maximum_bytes) in HELPER_INPUTS.items():
-            original = _read_helper_input(sibling / name, maximum_bytes)
-            if (
-                original is None
-                or len(original) > maximum_bytes
-                or hashlib.sha256(original.replace(b"\r\n", b"\n")).hexdigest()
-                != approved
-            ):
-                raise ValueError(
-                    f"S3 helper input {name} differs from assessed amazon-aws {HELPER_REVISION}"
-                )
+        for name, original in inputs.items():
             captured = snapshot / name
             captured.parent.mkdir(parents=True, exist_ok=True)
             captured.write_bytes(original)
             file_digests.append((name, hashlib.sha256(original).hexdigest()))
         yield HelperSnapshot(
-            snapshot / "scripts/upload_to_s3.py", tuple(sorted(file_digests))
+            snapshot / "scripts/upload_to_s3.py",
+            tuple(sorted(file_digests)),
+            _helper_interpreter(sibling),
         )
+
+
+def _helper_interpreter(supplier):
+    environment = supplier / ".venv"
+    for candidate in (environment / "Scripts/python.exe", environment / "bin/python"):
+        if candidate.is_file():
+            return str(candidate)
+    return sys.executable
 
 
 def _sha256(path):
@@ -272,14 +368,15 @@ def _reconcile_failed_attempt(run, expected):
         print(f"Partial deployment inventory unavailable. {error}", file=sys.stderr)
 
 
-def _helper_metadata(result, expected):
+def _helper_metadata(result, expected, *, dry_run=False):
     metadata = {}
+    transfer_actions = {"skipped", "would_upload" if dry_run else "uploaded"}
     for transfer in result["transfers"]:
         key = transfer["key"]
         if (
             key in metadata
             or key not in expected
-            or transfer["action"] not in {"uploaded", "skipped"}
+            or transfer["action"] not in transfer_actions
         ):
             raise ValueError("S3 helper reported an unexpected transfer")
         headers = transfer["metadata"]
@@ -388,16 +485,16 @@ def _report_changes(result):
     )
 
 
-def _reports_target(report):
+def _reports_target(report, *, dry_run):
     return (
         isinstance(report, dict)
         and report.get("schema_version") == 1
-        and report.get("dry_run") is False
+        and report.get("dry_run") is dry_run
         and report.get("destination") == TARGET
     )
 
 
-def deploy(repository, *, run=subprocess.run):
+def deploy(repository, *, force=False, dry_run=False, run=subprocess.run):
     """Keep the verified stage alive through sync, invalidation and S3 readback."""
     repository = Path(repository).resolve()
     with (
@@ -431,7 +528,8 @@ def deploy(repository, *, run=subprocess.run):
             f"{name}={digest}" for name, digest in helper.file_digests
         )
         print(
-            f"Deploying {len(expected)} verified production files to {TARGET_URI}/ "
+            f"{'Previewing' if dry_run else 'Deploying'} "
+            f"{len(expected)} verified production files to {TARGET_URI}/ "
             f"from source {source_identity} with manifest {descriptor['manifestSha256']} "
             f"and compiler input SHA-256 {descriptor['compilerInputSha256']}, "
             f"using assessed supplier revision {HELPER_REVISION} and snapshot SHA-256 [{supplier_identity}].",
@@ -439,7 +537,7 @@ def deploy(repository, *, run=subprocess.run):
             flush=True,
         )
         command = [
-            sys.executable,
+            helper.interpreter,
             "-B",
             str(helper.entry_point),
             str(source),
@@ -453,6 +551,10 @@ def deploy(repository, *, run=subprocess.run):
             "--invalidate-cloudfront",
             "--json",
         ]
+        if force:
+            command.extend(["--compare-mode", "force"])
+        if dry_run:
+            command.append("--dry-run")
         # A safe-path interpreter may omit the script directory. Keep the
         # captured runtime first while retaining operator-installed libraries.
         module_path = str(helper.entry_point.parent)
@@ -468,35 +570,51 @@ def deploy(repository, *, run=subprocess.run):
                 env={**os.environ, "PYTHONPATH": module_path},
             )
         except KeyboardInterrupt:
-            _reconcile_failed_attempt(run, expected)
+            if not dry_run:
+                _reconcile_failed_attempt(run, expected)
             return 130
 
         if result.returncode:
             authentication_only = False
             try:
                 report = json.loads(result.stdout)
-                if not _reports_target(report) or report.get("status") != "error":
+                if (
+                    not _reports_target(report, dry_run=dry_run)
+                    or report.get("status") != "error"
+                ):
                     raise ValueError("Unverified helper report")
                 authentication_only = (
                     report["error"]["phase"] == "authentication"
                     and report["result"] is None
                 )
-                _report_changes(report["result"])
+                if not dry_run:
+                    _report_changes(report["result"])
             except ValueError, KeyError, TypeError:
                 print(
                     "The S3 helper exited without a usable deployment outcome.",
                     file=sys.stderr,
                 )
-            if not authentication_only:
+            if not dry_run and not authentication_only:
                 _reconcile_failed_attempt(run, expected)
             return result.returncode
 
         report = json.loads(result.stdout)
-        if not _reports_target(report) or report.get("status") != "success":
+        if (
+            not _reports_target(report, dry_run=dry_run)
+            or report.get("status") != "success"
+        ):
             raise ValueError(
-                "S3 helper did not report a completed deployment to the selected target"
+                "S3 helper did not report success for the selected target and mode"
             )
         completed = report["result"]
+        if dry_run:
+            _helper_metadata(completed, expected, dry_run=True)
+            counts = completed["counts"]
+            print(
+                f"Preview complete. {counts['would_upload']} uploads and "
+                f"{counts['would_delete']} deletions proposed."
+            )
+            return 0
         _report_changes(completed)
         invalidation = completed["cloudfront"]
         if invalidation["requested"] is not True or invalidation["status"] not in {
@@ -515,9 +633,17 @@ def deploy(repository, *, run=subprocess.run):
 def main(argv=None):
     """Deploy only to the configured WebVOWL target."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.parse_args(argv)
+    parser.add_argument(
+        "--force", action="store_true", help="Upload every staged file."
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Inspect the production mirror plan without changing S3 or CloudFront.",
+    )
+    args = parser.parse_args(argv)
     try:
-        return deploy(REPOSITORY)
+        return deploy(REPOSITORY, force=args.force, dry_run=args.dry_run)
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
         print(f"Deployment verification failed. {error}", file=sys.stderr)
         return 1
