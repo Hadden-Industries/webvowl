@@ -1,8 +1,9 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { readdir, realpath } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { readFile, readdir, realpath } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 /** Hash each relative name and its exact bytes in a pinned tool installation. */
 export async function toolDirectorySha256(directory) {
@@ -41,4 +42,25 @@ export async function toolDirectorySha256(directory) {
     digest.update(path + "\0" + file.digest("hex") + "\0");
   }
   return digest.digest("hex");
+}
+
+/** Hash each effective package in a native Node runtime dependency closure. */
+export async function nodeDependencySha256(entry, moduleUrl) {
+  const pending = [[entry, createRequire(moduleUrl)]];
+  const seen = new Set();
+  const identities = [];
+  while (pending.length) {
+    const [name, require] = pending.pop();
+    const manifest = await realpath(require.resolve(name + "/package.json"));
+    if (seen.has(manifest)) continue;
+    seen.add(manifest);
+    const metadata = JSON.parse(await readFile(manifest, "utf8"));
+    const digest = await toolDirectorySha256(dirname(manifest));
+    identities.push(`${name}\0${metadata.version}\0${digest}\0`);
+    const resolveDependency = createRequire(manifest);
+    for (const dependency of Object.keys(metadata.dependencies ?? {})) {
+      pending.push([dependency, resolveDependency]);
+    }
+  }
+  return createHash("sha256").update(identities.sort().join("")).digest("hex");
 }

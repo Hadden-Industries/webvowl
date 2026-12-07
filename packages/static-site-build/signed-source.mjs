@@ -9,7 +9,7 @@ import {
   realpath,
   writeFile,
 } from "node:fs/promises";
-import { isAbsolute, join, parse } from "node:path";
+import { dirname, isAbsolute, join, parse } from "node:path";
 import process from "node:process";
 import { promisify, TextDecoder } from "node:util";
 
@@ -375,10 +375,11 @@ export async function protectedSourceLocations({ repository, gitExecutable }) {
     throw new Error("Provide absolute Git source and executable paths.");
   }
   const source = await realpath(repository);
+  const cwd = (await lstat(source)).isDirectory() ? source : dirname(source);
   const git = async (args) =>
     (
       await execFileAsync(gitExecutable, args, {
-        cwd: source,
+        cwd,
         env: gitEnvironment(),
         windowsHide: true,
       })

@@ -172,6 +172,7 @@ export function createDriver(request) {
     sourceReviewSha256: digest("reviewed fixture"),
     recipeDriver,
     recipeSha256: digest(recipe),
+    fixtureRoot: scratch,
     builderId: "fixture-builder",
     buildType: "https://example.test/build/v1",
     requiredChecks: ["fixture-viewer"],
@@ -200,6 +201,7 @@ function driver({
   changeAfterCheck = false,
   lateRecipeWrite = false,
   invalidMetadata = false,
+  duplicateDisposition = false,
 } = {}) {
   let publicRoot;
   return {
@@ -212,7 +214,9 @@ function driver({
           path: "index.html",
           contentType: "text/html; charset=utf-8",
           contentEncoding: invalidMetadata ? undefined : null,
-          contentDisposition: "inline",
+          contentDisposition: duplicateDisposition
+            ? "attachment; filename=a; FILENAME=b"
+            : "inline",
           cacheClass: "revalidate",
           references: [],
         },
@@ -342,6 +346,14 @@ test("the public build entry refuses an unapproved driver, malformed manifest, a
       }),
     /release-manifest.*required property/u,
   );
+  await assert.rejects(
+    () =>
+      buildStaticSite({
+        ...request,
+        fixtureOptions: { duplicateDisposition: true },
+      }),
+    /Content-Disposition repeats parameter 'filename'/u,
+  );
   const inside = join(request.source.repository, "local-candidates");
   await mkdir(inside);
   await assert.rejects(
@@ -357,4 +369,18 @@ test("the public build entry refuses an unapproved driver, malformed manifest, a
     /outside the source checkout/u,
   );
   assert.deepEqual(await readdir(inside), []);
+});
+
+test("the builder can read a gitfile without using it as a working directory", async (t) => {
+  const request = await fixture(t);
+  const gitfile = join(request.fixtureRoot, "worktree.gitfile");
+  await writeFile(
+    gitfile,
+    "gitdir: " + join(request.source.repository, ".git") + "\n",
+  );
+  const result = await buildStaticSite({
+    ...request,
+    source: { ...request.source, repository: gitfile },
+  });
+  assert.equal(result.sourceCommit, request.source.commit);
 });

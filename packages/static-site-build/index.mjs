@@ -25,7 +25,7 @@ import {
   materializeSignedSource,
   protectedSourceLocations,
 } from "./signed-source.mjs";
-import { toolDirectorySha256 } from "./tool-profile.mjs";
+import { nodeDependencySha256, toolDirectorySha256 } from "./tool-profile.mjs";
 
 export { toolDirectorySha256 } from "./tool-profile.mjs";
 
@@ -130,11 +130,29 @@ async function verifyContract(contract) {
 
 function verifyDocument(schemas, name, bytes) {
   const check = schemas.get(name);
-  if (!check(JSON.parse(bytes.toString("utf8")))) {
+  const document = JSON.parse(bytes.toString("utf8"));
+  if (!check(document)) {
     const error = check.errors[0];
     throw new Error(
       `${name} refused ${error.instancePath || "/"}: ${error.message}`,
     );
+  }
+  if (name === "release-manifest.schema.json") {
+    for (const file of document.files) {
+      const parameters = new Set();
+      for (const [, name] of file.contentDisposition.matchAll(
+        /"(?:[^"\\]|\\.)*"|; *([^ =]+) *=/gu,
+      )) {
+        if (name === undefined) continue;
+        const key = name.toLowerCase();
+        if (parameters.has(key)) {
+          throw new Error(
+            `Content-Disposition repeats parameter '${key}' for ${file.path}.`,
+          );
+        }
+        parameters.add(key);
+      }
+    }
   }
 }
 
@@ -178,7 +196,15 @@ async function runnerDigest() {
     const bytes = await readFile(new URL(name, import.meta.url));
     inventory.push({ name, sha256: digest(bytes) });
   }
-  return digest(documentBytes(inventory));
+  return digest(
+    documentBytes({
+      files: inventory,
+      validationRuntimeSha256: await nodeDependencySha256(
+        "ajv",
+        import.meta.url,
+      ),
+    }),
+  );
 }
 
 function requireReleaseIdentity(request) {

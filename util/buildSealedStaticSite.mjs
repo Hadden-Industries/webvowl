@@ -130,9 +130,16 @@ function capturedSource(root, captured) {
 function addPublicUrl(references, host, value) {
   if (!value || value.startsWith("#")) return;
   const origin = "https://webvowl.invalid";
-  const url = new URL(value, `${origin}/${host}`);
-  if (url.origin === origin)
-    references.add(decodeURIComponent(url.pathname.slice(1)));
+  const mount = "/webvowl";
+  const url = new URL(value, `${origin}${mount}/${host}`);
+  if (url.origin !== origin) return;
+  let member;
+  if (url.pathname === mount || url.pathname === mount + "/") {
+    member = "index.html";
+  } else if (url.pathname.startsWith(mount + "/")) {
+    member = decodeURIComponent(url.pathname.slice(mount.length + 1));
+  }
+  if (member && member !== host) references.add(member);
 }
 
 async function publicReferences(root, output, paths, chunks, require) {
