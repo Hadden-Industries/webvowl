@@ -9,6 +9,12 @@
     "docs/evaluations/**",
     "docs/plans/**",
     "docs/specs/**",
-    "docs/designs/CommonJS-to-ESM/**"
+    "docs/designs/CommonJS-to-ESM/**",
+    "docs/adr/0001-docker-local-development.md",
+    "docs/adr/0002-prioritize-rdf-ingestion-and-early-webvowl-cutover.md",
+    "docs/adr/0012-human-and-agent-visualization-action-parity.md",
+    "docs/designs/2026-08-29-webmcp-integration.md",
+    "docs/designs/2026-09-09-webmcp-action-parity.md",
+    "docs/designs/WebVOWL Performance and Search Improvements_ Catalogue and Applicability to Hadden-Industries_webvowl.md"
   ]
 }

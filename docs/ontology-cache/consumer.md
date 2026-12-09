@@ -85,7 +85,8 @@ With the cache enabled, WebVOWL tries these sources in order for a load:
 
 A fresh open gets a new context.
 Within a load, WebVOWL reuses its catalog, bytes and policy evidence.
-Only a browser network/CORS failure reported by the direct resolver's native `MissingImportError` with a `TypeError` cause permits materialization. Readable HTTP failures, cancellation, parser/profile failures and resource/host limits do not.
+Only a browser network/CORS failure reported by the direct resolver's native `MissingImportError` with a `TypeError` cause permits materialization.
+Readable HTTP failures, cancellation, parser/profile failures and resource/host limits do not.
 Pending work follows only its bounded, source-specific status location and Retry-After; status observation never resubmits work.
 
 Each cached read checks closed provider schemas, exact logical source identity, resolution/version/validation/policy identities, approved policy, origin parser context and artifact length/SHA-256.
@@ -95,7 +96,8 @@ Logical IRI spelling and fragments remain distinct identities; CDN artifact path
 Service parser hints do not force an automatic browser syntax choice.
 The real `vowl/owl` worker still owns parsing, managed imports, source evidence, model admission and resource checks.
 
-Malformed/incompatible discovery can degrade to direct acquisition with bounded diagnostic codes. Observed withdrawal/quarantine tombstones prohibit stale or direct fallback.
+Malformed/incompatible discovery can degrade to direct acquisition with bounded diagnostic codes.
+Observed withdrawal/quarantine tombstones prohibit stale or direct fallback.
 Catalogs enforce the restricted OASIS namespace/elements, same-origin paths, duplicate handling, cycle/depth/file/byte/work bounds, cancellation and rejection of DTD/external-resource constructs.
 
 ## Source checks and updates

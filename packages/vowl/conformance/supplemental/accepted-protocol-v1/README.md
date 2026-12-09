@@ -5,7 +5,9 @@ This versioned [correction manifest](camera-corrections-manifest.json) changes f
 Exact authority, historical manifest, historical record and unchanged input hashes are retained.
 No frozen field-contract file is modified.
 
-Apply the five records by exact vector ID together with their recorded historical manifest/input identities. All other historical expectations remain unchanged. The [resolution record](resolution.json) also resolves the three prior lexical/direction questions additively; their existing bytes and errors remain unchanged.
+Apply the five records by exact vector ID together with their recorded historical manifest/input identities.
+All other historical expectations remain unchanged.
+The [resolution record](resolution.json) also resolves the three prior lexical/direction questions additively; their existing bytes and errors remain unchanged.
 
 Reproduce without writes:
 

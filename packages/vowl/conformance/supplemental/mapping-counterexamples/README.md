@@ -65,5 +65,6 @@ The [pre-handoff source-pin receipt](source-pin-cleanup-v1.json) preserves exact
 Its verifier proves that only the unused import and the new inventory's corresponding source hash changed; no expectation changed.
 
 The separate [accepted camera correction](../accepted-protocol-v1/camera-corrections-manifest.json) supplies five authoritative error overlays without rewriting the disputed originals.
-Its [prefix supplement](../accepted-protocol-v1/prefix-negative-manifest.json) adds `:` and `1bad` lexical rejections with the explicit B4/A7 rationale. The [editing supplement](../editing-v1/manifest.json) derives three complete insertion/deletion/annotated-endpoint results with operation-local correspondence and three fresh/conflicting-handle rejections.
+Its [prefix supplement](../accepted-protocol-v1/prefix-negative-manifest.json) adds `:` and `1bad` lexical rejections with the explicit B4/A7 rationale.
+The [editing supplement](../editing-v1/manifest.json) derives three complete insertion/deletion/annotated-endpoint results with operation-local correspondence and three fresh/conflicting-handle rejections.
 These additive scopes have their own expectations; production comparisons are owned by the parent integration task.
