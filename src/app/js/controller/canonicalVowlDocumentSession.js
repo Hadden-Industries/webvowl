@@ -237,13 +237,20 @@ export function createCanonicalVowlDocumentSession({ workerClient }) {
     if (reference?.loadGeneration !== document.generation) {
       throw rejected("DOCUMENT_TARGET_EXPIRED");
     }
-    const entry = [...document.records].find(
-      ([, token]) => token === reference.recordToken,
-    );
-    if (!entry) {
+    // Resolving a selection can visit many targets in the same revision.
+    // Build the reverse index only when the editor first needs it.
+    if (!document.recordIdsByToken) {
+      const ids = new Map();
+      for (const [id, token] of document.records) {
+        ids.set(token, id);
+      }
+      document.recordIdsByToken = ids;
+    }
+    const id = document.recordIdsByToken.get(reference.recordToken);
+    if (id === undefined) {
       throw rejected("DOCUMENT_TARGET_EXPIRED");
     }
-    return entry[0];
+    return id;
   }
   function makeOperation(signal) {
     const abort = new AbortController();
@@ -1126,6 +1133,7 @@ export function createCanonicalVowlDocumentSession({ workerClient }) {
           ...base,
           ...candidate,
           records: nextRecords,
+          recordIdsByToken: undefined,
           nextRecordToken,
           revision: base.revision + 1,
           ontologyInspection,

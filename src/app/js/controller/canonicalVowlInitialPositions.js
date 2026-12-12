@@ -36,15 +36,21 @@ export function createCanonicalVowlInitialPositions(
       neighbors[end].add(ends[0]);
     }
   }
-  const remaining = new Set(nodes.map((_, i) => i));
+  // Dense node indices give each traversal a byte per node. Scan the
+  // inventory once, keeping the original component order for row packing.
+  const discovered = new Uint8Array(nodes.length);
+  const inTree = new Uint8Array(nodes.length);
   const components = [];
-  while (remaining.size) {
-    const first = remaining.values().next().value;
-    remaining.delete(first);
+  for (let first = 0; first < nodes.length; first++) {
+    if (discovered[first]) {
+      continue;
+    }
+    discovered[first] = 1;
     const members = [first];
     for (let cursor = 0; cursor < members.length; cursor++) {
       for (const next of neighbors[members[cursor]]) {
-        if (remaining.delete(next)) {
+        if (!discovered[next]) {
+          discovered[next] = 1;
           members.push(next);
         }
       }
@@ -66,14 +72,14 @@ export function createCanonicalVowlInitialPositions(
       children: [],
     };
     const pending = [root];
-    const visited = new Set([rootIndex]);
+    inTree[rootIndex] = 1;
     for (let cursor = 0; cursor < pending.length; cursor++) {
       const parent = pending[cursor];
       for (const next of [...neighbors[parent.index]].sort((a, b) => a - b)) {
-        if (visited.has(next)) {
+        if (inTree[next]) {
           continue;
         }
-        visited.add(next);
+        inTree[next] = 1;
         const child = {
           index: next,
           depth: parent.depth + 1,
