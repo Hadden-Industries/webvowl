@@ -34,7 +34,6 @@ import {
   createWebVowlControllerState,
   WebVowlOperationError,
   toPublicWebVowlError,
-  resolveOntologyElementReference,
   ontologyElementReferenceKey,
 } from "./webVowlControllerContracts.js";
 import {
@@ -1524,25 +1523,13 @@ export function createCanonicalWebVowlController({
             "The ontology reference belongs to a retired document.",
           );
         }
-        const inspection = session.readOntologyInspection();
-        const references = [
-          "classRecords",
-          "datatypeRecords",
-          "propertyRecords",
-          "individualRecords",
-        ].flatMap((field) =>
-          inspection[field].map((record) => record.ontologyElementReference),
-        );
-        const resolved = resolveOntologyElementReference(
-          ontologyElementReference,
-          references,
-        );
-        occurrences = resolved
+        const key = session
+          .readModel()
+          .resolveReferenceKey(ontologyElementReference);
+        occurrences = key
           ? occurrences.filter((entry) =>
               entry.ontologyElementReferences.some(
-                (reference) =>
-                  ontologyElementReferenceKey(reference) ===
-                  ontologyElementReferenceKey(resolved),
+                (reference) => ontologyElementReferenceKey(reference) === key,
               ),
             )
           : [];

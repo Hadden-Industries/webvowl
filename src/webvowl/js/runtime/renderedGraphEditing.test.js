@@ -650,6 +650,32 @@ test.each(["paused", "running", "settled"])(
   },
 );
 
+test("mount builds links once and an explicit refresh still rebuilds them", async () => {
+  const { createLinkCreator } = await import("../parsing/linkCreator.js");
+  const { graph, dispose } = mountGraph();
+  const buildLinks = jest.spyOn(createLinkCreator(), "createLinks");
+  try {
+    const drawing = reuseDrawing();
+    drawing.labels[0].position = { x: 0, y: -45 };
+    graph.load(1, { canonicalDrawing: drawing, isPaused: true });
+    expect(buildLinks).toHaveBeenCalledTimes(1);
+    expect(graph.graphLabelElements()).toHaveLength(4);
+    expect(graph.graphLabelElements()[0]).toMatchObject({
+      x: 0,
+      y: -45,
+      px: 0,
+      py: -45,
+    });
+    const before = graph.readCanonicalDrawingState();
+    graph.update();
+    expect(buildLinks).toHaveBeenCalledTimes(2);
+    expect(graph.readCanonicalDrawingState()).toEqual(before);
+  } finally {
+    buildLinks.mockRestore();
+    dispose();
+  }
+});
+
 test("a fresh running drawing keeps its prepared geometry until initial paint", () => {
   const h = mountCanonicalGraph();
   try {

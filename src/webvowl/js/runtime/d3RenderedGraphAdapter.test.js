@@ -2353,6 +2353,45 @@ describe("D3 rendered graph adapter", () => {
     }
   });
 
+  test("focus includes every matching binding once per target and retires the index on revision", async () => {
+    const harness = createAdapterHarness();
+    const runtime = harness.renderedGraphRuntime;
+    const renderer = harness.renderedGraphInternalsFixture;
+    const request = replacementRequest(1);
+    const { applicationBindings } = request.drawing;
+    const coarse = { kind: "property", iri: "urn:p" };
+    const object = { ...coarse, roleKind: "object-property" };
+    const data = { ...coarse, roleKind: "data-property" };
+    applicationBindings[2].semanticReferences = [object, object];
+    applicationBindings[3].semanticReferences = [object, data];
+    const mounting = runtime.replaceCanonicalDrawing(request);
+    harness.renderedGraphTestHarness.completeInitialPaint(1);
+    await mounting;
+    const focus = (references) =>
+      runtime.setVisualizationFocus({ loadGeneration: 1, focus: references });
+    focus([data, object]);
+    expect(renderer.highlightedElementIds.at(-1)).toEqual([
+      "edge:knows",
+      "knows",
+      "edge:knows",
+    ]);
+    const resets = renderer.highlightResets;
+    expect(() => focus([object, coarse])).toThrow(
+      expect.objectContaining({ code: "ELEMENT_AMBIGUOUS" }),
+    );
+    expect(renderer.highlightResets).toBe(resets);
+    applicationBindings[3].semanticReferences = [];
+    runtime.applyCanonicalDrawingRevision({
+      loadGeneration: 1,
+      baseRevision: 0,
+      documentRevision: 1,
+      drawing: request.drawing,
+    });
+    focus([coarse]);
+    expect(renderer.highlightedElementIds.at(-1)).toEqual(["knows"]);
+    runtime.dispose();
+  });
+
   test("replaces focus membership and reapplies retained focus after a language redraw", async () => {
     const harness = createAdapterHarness();
     await loadGeneration(harness, 1);
@@ -2540,6 +2579,9 @@ describe("D3 rendered graph adapter", () => {
         occurrenceId: "occurrence-repeat",
       },
     });
+    // An edge can carry this identity for highlighting but has no node footprint.
+    request.drawing.applicationBindings[3].semanticReferences =
+      request.drawing.applicationBindings[0].semanticReferences;
     const mounting = runtime.replaceCanonicalDrawing(request);
     harness.renderedGraphTestHarness.completeInitialPaint(1);
     await mounting;
@@ -2550,9 +2592,7 @@ describe("D3 rendered graph adapter", () => {
       heightPx: 70,
       shape: "ellipse",
     };
-    native.readOccurrenceGeometry = jest.fn((id) =>
-      id.startsWith("Person") ? geometry : null,
-    );
+    native.readOccurrenceGeometry = jest.fn(() => geometry);
     const before = runtime.readCanonicalDrawingState();
     const events = [];
     runtime.subscribeToRenderedGraphEvents((event) => events.push(event));

@@ -1,7 +1,7 @@
 import {
   assertCurrentOntologyElementReference,
   ontologyElementReferenceKey,
-  resolveOntologyElementReference,
+  resolveOntologyElementKey,
   truncateOntologyDerivedText,
   WEB_VOWL_OPERATION_LIMITS,
   ONTOLOGY_ELEMENT_KINDS as SEARCHABLE_ONTOLOGY_ELEMENT_KINDS,
@@ -64,12 +64,12 @@ const DESCRIBED_RELATION_FIELD_NAMES_BY_KIND = Object.freeze({
 // it. Its label falls back to its identity when the ontology gives it none.
 function describeRelatedElement(
   ontologyElementReference,
-  recordsByReferenceKey,
+  lookup,
   selectedLanguage,
 ) {
-  const matched = recordsByReferenceKey.get(
-    ontologyElementReferenceKey(ontologyElementReference),
-  );
+  const matched = lookup
+    .recordsFor(ontologyElementReference.kind)
+    .get(ontologyElementReferenceKey(ontologyElementReference));
   return Object.freeze({
     ontologyElementReference,
     displayLabel:
@@ -398,33 +398,62 @@ function semanticSearchRecords(records) {
   return [...merged.values()];
 }
 
-function indexDescriptionRecords(ontologyInspectionSnapshot) {
+function indexInspectionRecords(records) {
   const recordsByReferenceKey = new Map();
-  for (const [kind, collectionFieldName] of Object.entries(
-    RECORD_COLLECTION_FIELD_NAMES_BY_KIND,
-  )) {
-    for (const elementRecord of ontologyInspectionSnapshot[
-      collectionFieldName
-    ]) {
-      const key = ontologyElementReferenceKey(
-        elementRecord.ontologyElementReference,
-      );
-      if (!recordsByReferenceKey.has(key)) {
-        recordsByReferenceKey.set(key, { elementRecord, kind });
-      }
+  for (const elementRecord of records) {
+    const reference = elementRecord.ontologyElementReference;
+    const key = ontologyElementReferenceKey(reference);
+    const existing = recordsByReferenceKey.get(key);
+    if (existing) {
+      // Descriptions use the first record. Focus has always returned the
+      // last matching reference when an identity occurs more than once.
+      existing.focusReference = reference;
+    } else {
+      recordsByReferenceKey.set(key, {
+        elementRecord,
+        focusReference: reference,
+      });
     }
   }
 
   return recordsByReferenceKey;
 }
 
-function collectSemanticReferences(ontologyInspectionSnapshot) {
-  return Object.values(RECORD_COLLECTION_FIELD_NAMES_BY_KIND).flatMap(
-    (collection) =>
-      ontologyInspectionSnapshot[collection].map(
-        (record) => record.ontologyElementReference,
-      ),
-  );
+function indexClassMembers(individualRecords) {
+  const members = new Map();
+  for (const individual of individualRecords) {
+    // Match each individual record once per class, in inspection order.
+    const classes = new Set(
+      individual.classReferences.map(ontologyElementReferenceKey),
+    );
+    for (const key of classes) {
+      if (!members.has(key)) {
+        members.set(key, []);
+      }
+      members.get(key).push(individual.ontologyElementReference);
+    }
+  }
+  return members;
+}
+
+function createInspectionLookup(snapshot) {
+  const byKind = new Map();
+  let members;
+  return {
+    // Admission groups records by kind. All roles for a given kind still
+    // participate, even when only one of them is visible.
+    recordsFor(kind) {
+      if (!byKind.has(kind)) {
+        const field = RECORD_COLLECTION_FIELD_NAMES_BY_KIND[kind];
+        byKind.set(kind, indexInspectionRecords(snapshot[field]));
+      }
+      return byKind.get(kind);
+    },
+    membersOf(key) {
+      members ??= indexClassMembers(snapshot.individualRecords);
+      return members.get(key) ?? [];
+    },
+  };
 }
 
 function findOntologyElements(request, preparation, { paged = false } = {}) {
@@ -581,7 +610,7 @@ function describeOntologyElements(
     ontologyElementReferences,
     language,
   },
-  preparation,
+  lookup = createInspectionLookup(ontologyInspectionSnapshot),
 ) {
   const loadGeneration = assertAgreeingLoadGeneration(
     ontologyInspectionSnapshot,
@@ -593,14 +622,6 @@ function describeOntologyElements(
     );
   }
   const selectedLanguage = language ?? null;
-  const recordsByReferenceKey =
-    preparation?.recordsByReferenceKey ??
-    indexDescriptionRecords(ontologyInspectionSnapshot);
-  const semanticReferences =
-    preparation?.references ??
-    [...recordsByReferenceKey.values()].map(
-      ({ elementRecord }) => elementRecord.ontologyElementReference,
-    );
 
   const elementDescriptions = ontologyElementReferences.flatMap(
     (ontologyElementReference) => {
@@ -608,18 +629,17 @@ function describeOntologyElements(
         ontologyElementReference,
         loadGeneration,
       );
-      const matched = recordsByReferenceKey.get(
-        ontologyElementReferenceKey(
-          resolveOntologyElementReference(
-            currentReference,
-            semanticReferences,
-          ) ?? currentReference,
-        ),
+      const { kind } = currentReference;
+      const recordsByReferenceKey = lookup.recordsFor(kind);
+      const key = resolveOntologyElementKey(
+        currentReference,
+        recordsByReferenceKey,
       );
+      const matched = recordsByReferenceKey.get(key);
       if (matched === undefined) {
         return [];
       }
-      const { elementRecord, kind } = matched;
+      const { elementRecord } = matched;
       const description = {
         ontologyElementReference: elementRecord.ontologyElementReference,
         kind,
@@ -642,23 +662,11 @@ function describeOntologyElements(
         description.cardinalityRecord = elementRecord.cardinalityRecord;
       }
       if (kind === "class") {
-        const classKey = ontologyElementReferenceKey(
-          elementRecord.ontologyElementReference,
-        );
         description.individualElements = Object.freeze(
-          ontologyInspectionSnapshot.individualRecords
-            .filter((individualRecord) =>
-              individualRecord.classReferences.some(
-                (classReference) =>
-                  ontologyElementReferenceKey(classReference) === classKey,
-              ),
-            )
-            .map((individualRecord) =>
-              describeRelatedElement(
-                individualRecord.ontologyElementReference,
-                recordsByReferenceKey,
-                selectedLanguage,
-              ),
+          lookup
+            .membersOf(key)
+            .map((reference) =>
+              describeRelatedElement(reference, lookup, selectedLanguage),
             ),
         );
       }
@@ -674,11 +682,7 @@ function describeOntologyElements(
               ontologyInspectionSnapshot,
             ),
           ].map((relatedReference) =>
-            describeRelatedElement(
-              relatedReference,
-              recordsByReferenceKey,
-              selectedLanguage,
-            ),
+            describeRelatedElement(relatedReference, lookup, selectedLanguage),
           ),
         );
       }
@@ -698,7 +702,7 @@ function resolveFocusableOntologyElementReferences(
     visibleRenderedGraphSnapshot,
     ontologyElementReferences,
   },
-  semanticReferences,
+  lookup = createInspectionLookup(ontologyInspectionSnapshot),
 ) {
   const loadGeneration = assertAgreeingLoadGeneration(
     ontologyInspectionSnapshot,
@@ -715,21 +719,15 @@ function resolveFocusableOntologyElementReferences(
   );
   const focusableReferences = [];
   const unresolvedReferences = [];
-  semanticReferences ??= collectSemanticReferences(ontologyInspectionSnapshot);
   for (const ontologyElementReference of ontologyElementReferences) {
     const currentReference = assertCurrentOntologyElementReference(
       ontologyElementReference,
       loadGeneration,
     );
-    const exactReference = resolveOntologyElementReference(
-      currentReference,
-      semanticReferences,
-    );
-    if (
-      exactReference &&
-      visibleReferenceKeys.has(ontologyElementReferenceKey(exactReference))
-    ) {
-      focusableReferences.push(exactReference);
+    const records = lookup.recordsFor(currentReference.kind);
+    const key = resolveOntologyElementKey(currentReference, records);
+    if (key !== undefined && visibleReferenceKeys.has(key)) {
+      focusableReferences.push(records.get(key).focusReference);
     } else {
       unresolvedReferences.push(currentReference);
     }
@@ -750,8 +748,7 @@ function resolveFocusableOntologyElementReferences(
  */
 export function prepareOntologyQueries(ontologyInspectionSnapshot) {
   let search;
-  let description;
-  let references;
+  const lookup = createInspectionLookup(ontologyInspectionSnapshot);
   function find(request, options) {
     search ??= {
       recordsByKind: new Map(
@@ -775,28 +772,22 @@ export function prepareOntologyQueries(ontologyInspectionSnapshot) {
   return Object.freeze({
     find: (request) => find(request),
     findPage: (request) => find(request, { paged: true }),
+    resolveReferenceKey(reference) {
+      return resolveOntologyElementKey(
+        reference,
+        lookup.recordsFor(reference.kind),
+      );
+    },
     describe(request) {
-      if (!description) {
-        const recordsByReferenceKey = indexDescriptionRecords(
-          ontologyInspectionSnapshot,
-        );
-        description = {
-          recordsByReferenceKey,
-          references: [...recordsByReferenceKey.values()].map(
-            ({ elementRecord }) => elementRecord.ontologyElementReference,
-          ),
-        };
-      }
       return describeOntologyElements(
         { ...request, ontologyInspectionSnapshot },
-        description,
+        lookup,
       );
     },
     resolveFocusable(request) {
-      references ??= collectSemanticReferences(ontologyInspectionSnapshot);
       return resolveFocusableOntologyElementReferences(
         { ...request, ontologyInspectionSnapshot },
-        references,
+        lookup,
       );
     },
   });

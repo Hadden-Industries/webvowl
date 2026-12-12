@@ -81,6 +81,98 @@ test("duplicate semantic search facts use an index with linear reference reads",
   );
 });
 
+test("focus and descriptions share one lazy index and visit class memberships once", () => {
+  const size = 250;
+  let identityReads = 0;
+  let membershipReads = 0;
+  const classRecords = Array.from({ length: size }, (_, i) => ({
+    ...classRecord({
+      iri: `urn:c:${i}`,
+      labelRecords: englishLabel(`Class ${i}`),
+    }),
+    ontologyElementReference: {
+      kind: "class",
+      roleKind: "class",
+      get iri() {
+        identityReads++;
+        return `urn:c:${i}`;
+      },
+    },
+  }));
+  const individualRecords = classRecords.map((_, i) => {
+    const membership = {
+      kind: "class",
+      roleKind: "class",
+      get iri() {
+        membershipReads++;
+        return `urn:c:${i}`;
+      },
+    };
+    return {
+      ...describedElementFields(),
+      ontologyElementReference: { kind: "individual", iri: `urn:i:${i}` },
+      classReferences: [membership, membership],
+    };
+  });
+  const queries = prepareOntologyQueries({
+    ...createInspectionSnapshot(),
+    classRecords,
+    individualRecords,
+    get propertyRecords() {
+      throw new Error("Class lookups must not scan properties.");
+    },
+  });
+  const targets = Array.from({ length: 25 }, (_, i) => ({
+    kind: "class",
+    iri: `urn:c:${i}`,
+  }));
+  const request = {
+    ontologyElementReferences: targets,
+    visibleRenderedGraphSnapshot: createVisibleSnapshot({
+      visibleElementReferences: [{ ...targets[0], roleKind: "class" }],
+    }),
+  };
+  expect(queries.resolveFocusable(request).focusableReferences).toHaveLength(1);
+  expect(membershipReads).toBe(0);
+  expect(identityReads).toBeLessThanOrEqual(size * 3);
+  identityReads = 0;
+  const descriptions = queries.describe(request).elementDescriptions;
+  expect(
+    descriptions.map((row) => row.individualElements.map(({ iri }) => iri)),
+  ).toEqual(targets.map((_, i) => [`urn:i:${i}`]));
+  expect(identityReads).toBeLessThan(size);
+  expect(membershipReads).toBeLessThanOrEqual(size * 4);
+  membershipReads = 0;
+  expect(queries.describe(request).elementDescriptions).toEqual(descriptions);
+  expect(membershipReads).toBe(0);
+});
+
+test("duplicate identities retain first descriptions and last focus references", () => {
+  const snapshot = createInspectionSnapshot();
+  const queries = prepareOntologyQueries(snapshot);
+  const request = {
+    ontologyElementReferences: Array(2).fill({
+      kind: "class",
+      iri: PERSON_IRI,
+    }),
+    visibleRenderedGraphSnapshot: createVisibleSnapshot(),
+    language: "en",
+  };
+  const focused = queries.resolveFocusable(request).focusableReferences;
+  expect(focused).toHaveLength(2);
+  expect(focused[0]).toBe(
+    snapshot.classRecords.at(-1).ontologyElementReference,
+  );
+  const described = queries.describe(request).elementDescriptions;
+  expect(described.map((row) => row.displayLabel)).toEqual([
+    "Person",
+    "Person",
+  ]);
+  expect(described[0].ontologyElementReference).toBe(
+    snapshot.classRecords[0].ontologyElementReference,
+  );
+});
+
 test("revision-owned search matches the direct oracle without cloning retained facts or exposing cached values", () => {
   const inspector = createOntologyInspector();
   const snapshot = {

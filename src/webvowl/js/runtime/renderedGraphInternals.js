@@ -2910,7 +2910,11 @@ function createGraph(
         label.py = label.y;
       }
     }
-    graph.update();
+    // The placement pass already built the links, labels and force arrays.
+    // Draw those same objects instead of rebuilding them before first paint.
+    if (prepareGraphDraw()) {
+      drawCurrentGraphData();
+    }
     if (prepareInitialDrawing) {
       spaceFreshDrawing();
     }
@@ -3155,14 +3159,13 @@ function createGraph(
     }
   }
 
-  // Updates the graphs displayed data and style.
-  graph.update = function (init) {
+  function prepareGraphDraw() {
     clearAllHover();
-    const validOntology = renderedGraphEventPort.isOntologyRenderable();
-    if (validOntology === false && init && init === true) {
-      return;
-    }
-    if (validOntology === false) {
+    return renderedGraphEventPort.isOntologyRenderable() !== false;
+  }
+
+  graph.update = function () {
+    if (!prepareGraphDraw()) {
       return;
     }
 

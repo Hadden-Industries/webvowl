@@ -1,7 +1,7 @@
 import {
   assertCurrentOntologyElementReference,
   ontologyElementReferenceKey,
-  resolveOntologyElementReference,
+  resolveOntologyElementKey,
 } from "./webVowlControllerContracts.js";
 
 import { CANONICAL_NEIGHBORHOOD_LIMITS } from "./canonicalNeighborhoodLimits.js";
@@ -24,7 +24,11 @@ export function createCanonicalSearchProjection(
   const expressions = new Map(
     inspection.records.expressions.map((row) => [row.id, row]),
   );
-  const semanticReferences = [...references.values()];
+  // Keep identities without drawing seeds in the same index. A details-only
+  // role can still make an otherwise drawable reference ambiguous.
+  for (const reference of references.values()) {
+    seedsByReference.set(ontologyElementReferenceKey(reference), undefined);
+  }
   let indexEntryCount = occurrences.length;
   function seed(recordId, occurrenceId) {
     const reference = references.get(recordId);
@@ -32,7 +36,7 @@ export function createCanonicalSearchProjection(
       return;
     }
     const key = ontologyElementReferenceKey(reference);
-    if (!seedsByReference.has(key)) {
+    if (!seedsByReference.get(key)) {
       seedsByReference.set(key, new Set());
     }
     seedsByReference.get(key).add(occurrenceId);
@@ -101,12 +105,8 @@ export function createCanonicalSearchProjection(
           requested,
           loadGeneration,
         );
-        const exact = resolveOntologyElementReference(
-          valid,
-          semanticReferences,
-        );
-        const seeds =
-          exact && seedsByReference.get(ontologyElementReferenceKey(exact));
+        const key = resolveOntologyElementKey(valid, seedsByReference);
+        const seeds = seedsByReference.get(key);
         if (!seeds?.size) {
           return refuse("no-drawable-neighborhood");
         }

@@ -13,7 +13,7 @@ import {
   ontologyElementReferenceKey,
   createOntologyElementReference,
   createVowlDocumentRecordTarget,
-  resolveOntologyElementReference,
+  resolveOntologyElementKey,
 } from "../../../app/js/controller/webVowlControllerContracts.js";
 import {
   createContinuousZoomRequest,
@@ -144,18 +144,22 @@ export function createD3RenderedGraphAdapter(dependencies) {
   let selectedOccurrenceCount;
 
   function installCanonicalBindings(bindings) {
-    canonicalBindings = bindings;
     selectedOccurrenceCount = undefined;
+    // The paint acknowledgement can confirm the same bindings installed
+    // before initial focus. Geometry may have changed, but the IDs have not.
+    if (bindings && bindings === canonicalBindings) {
+      return;
+    }
+    canonicalBindings = bindings;
     occurrenceIdsBySemanticKey.clear();
     if (!bindings) {
       selectedRendererId = null;
       previousSelectedObservation = undefined;
       return;
     }
+    // Focus includes edges as well as independently positioned occurrences.
+    // Preserve binding order and count each binding once per identity.
     for (const [id, binding] of bindings) {
-      if (!binding.positionable) {
-        continue;
-      }
       for (const reference of binding.semanticReferences) {
         const key = ontologyElementReferenceKey(reference);
         if (!occurrenceIdsBySemanticKey.has(key)) {
@@ -194,7 +198,10 @@ export function createD3RenderedGraphAdapter(dependencies) {
       );
       selectedOccurrenceCount = 0;
       for (const id of ids) {
-        if (renderedGraphInternals.readOccurrenceGeometry(id)) {
+        if (
+          canonicalBindings.get(id).positionable &&
+          renderedGraphInternals.readOccurrenceGeometry(id)
+        ) {
           selectedOccurrenceCount++;
         }
       }
@@ -738,24 +745,12 @@ export function createD3RenderedGraphAdapter(dependencies) {
   ) {
     // Resolve ambiguity before changing filters, language or existing highlights.
     const focus = requestedView.focus ?? appliedVisualizationView.focus;
-    const focusedElementIds = focus.flatMap((ontologyElementReference) => {
-      const exact = resolveOntologyElementReference(
-        ontologyElementReference,
-        [...(canonicalBindings?.values() ?? [])].flatMap(
-          (binding) => binding.semanticReferences,
-        ),
+    const focusedElementIds = focus.flatMap((reference) => {
+      const key = resolveOntologyElementKey(
+        reference,
+        occurrenceIdsBySemanticKey,
       );
-      return exact
-        ? [...(canonicalBindings ?? [])]
-            .filter(([, binding]) =>
-              binding.semanticReferences.some(
-                (reference) =>
-                  ontologyElementReferenceKey(reference) ===
-                  ontologyElementReferenceKey(exact),
-              ),
-            )
-            .map(([id]) => id)
-        : [];
+      return [...(occurrenceIdsBySemanticKey.get(key) ?? [])];
     });
     const renderedGraphSettings = renderedGraphInternals.options();
     let requiresRecomputation = false;
