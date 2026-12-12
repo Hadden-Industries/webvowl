@@ -2870,8 +2870,9 @@ Passing an implementation's own tests is not a conformance claim.
 
 <div class="note">
 
-The reference implementation uses `canonicalize` for RFC 8785 and `rdf-canonize` for RDFC-1.0.
-The format pins the algorithms and their options, not a build of either library: lockfiles record the versions in use, and the corpus detects a library update that would change bytes.
+The reference implementation uses its own RFC 8785 serializer and `rdf-canonize` for RDFC-1.0.
+The independent corpus producer uses `canonicalize` for RFC 8785.
+The format fixes the algorithms and their options. The corpus detects changes to the resulting bytes.
 
 </div>
 

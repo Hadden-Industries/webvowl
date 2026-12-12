@@ -7,6 +7,7 @@
   "license": "AGPL-3.0-only AND BSD-3-Clause",
   "exports": {
     ".": "./src/index.js",
+    "./json": "./src/json.js",
     "./owl": "./src/owl/index.js",
     "./migrate": "./src/migrate/index.js"
   },
@@ -24,13 +25,14 @@
   },
   "dependencies": {
     "@hyperjump/uri": "*",
-    "@streamparser/json": "*",
     "ajv": "*",
-    "bcp-47": "3.0.0",
-    "canonicalize": "*",
     "jsonld": "9.0.0",
     "n3": "2.13.12",
     "owlapi": "*",
     "rdf-canonize": "5.0.0"
+  },
+  "devDependencies": {
+    "bcp-47": "3.0.0",
+    "canonicalize": "*"
   }
 }

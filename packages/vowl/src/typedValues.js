@@ -1,9 +1,6 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import { isIri } from "@hyperjump/uri";
-import {
-  parse as parseLanguageTag,
-  stringify as stringifyLanguageTag,
-} from "bcp-47";
+import { normalizeLanguageTag } from "./languageTag.js";
 import { at, fail } from "./errors.js";
 import { resolveDescriptor, schemaFor } from "./modelContract.js";
 
@@ -93,23 +90,8 @@ function scalar(value, descriptor, pointer, budget) {
       fail("NUMBER_INVALID", pointer);
     }
   } else if (descriptor === "LanguageTag") {
-    if (!/^[A-Za-z0-9-]+$/.test(value)) {
-      fail("LANGUAGE_TAG_INVALID", pointer);
-    }
-    // The parser reports duplicate variants and singletons as nonfatal diagnostics.
-    let reportedProblem = false;
-    const parsed = parseLanguageTag(value, {
-      normalize: false,
-      onmessage: () => {
-        reportedProblem = true;
-      },
-    });
-    const normalized = asciiLower(value);
-    if (
-      !parsed ||
-      reportedProblem ||
-      asciiLower(stringifyLanguageTag(parsed)) !== normalized
-    ) {
+    const normalized = normalizeLanguageTag(value, budget);
+    if (normalized === undefined) {
       fail("LANGUAGE_TAG_INVALID", pointer);
     }
     return normalized;

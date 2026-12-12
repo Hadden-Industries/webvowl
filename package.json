@@ -11,10 +11,8 @@
   ],
   "dependencies": {
     "@hyperjump/uri": "1.4.1",
-    "@streamparser/json": "0.0.26",
     "@xmldom/xmldom": "0.9.12",
     "ajv": "8.20.0",
-    "canonicalize": "5.1.0",
     "d3": "^7.9.2",
     "owlapi": "npm:@hadden-industries/owlapi@>=0.1.0"
   },
@@ -24,6 +22,7 @@
     "@hadden-industries/markdown-quality": ">=4.0.1",
     "@oddbird/popover-polyfill": ">=0.7.3",
     "archiver": ">=8.0.0",
+    "canonicalize": "5.1.0",
     "dependency-cruiser": ">=18.8.0",
     "eslint": ">=10.16.0",
     "eslint-plugin-compat": ">=7.0.2",

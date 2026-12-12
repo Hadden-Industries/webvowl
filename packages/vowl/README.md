@@ -205,6 +205,27 @@ The `schema` directory contains the two frozen canonical profile schemas, the ex
 Scalar domains, reference kinds, recursive identity, projection, artifact completeness and exact canonicality additionally require the semantic validator.
 Schema validation alone does not grant encoding admission.
 
+## Shared JSON and language handling
+
+The `vowl/json` entry point shares two first-party functions with WebVOWL's ontology cache.
+
+- `parseUniqueJson(bytes)` reads one UTF-8 JSON text and rejects a leading BOM, duplicate decoded names, unpaired surrogates and non-finite numbers.
+  An optional second argument accepts `maxDepth` (default 128) and a `checkScalar(value, memberName)` callback.
+  The cache sets the nesting limit to 32 and checks integers and timestamps in that callback.
+  The member name is undefined at the root and in arrays.
+- `canonicalJsonText(value)` serializes an already validated plain JSON tree according to [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785.html).
+  It preserves array order and Unicode string values and sorts object names by UTF-16 code units.
+
+Use `decode` for VOWL admission.
+It additionally enforces the profile's number and Unicode rules, operation budget, exact bytes and semantic checks.
+VOWL validates [RFC 5646](https://www.rfc-editor.org/rfc/rfc5646.html) language tag syntax and rejects repeated variants and extension singletons before applying ASCII lowercase.
+It does not replace deprecated subtags or consult a registry.
+
+The test suite compares generated cases with the independent `canonicalize` and patched `bcp-47` packages.
+OwlAPI 0.1.0 still uses `bcp-47`, and JSON-LD uses a separate version of `canonicalize` at runtime.
+
+## Verification
+
 Run the focused public-boundary suite with `npm run test:vowl` from the repository root.
 Run `node packages/vowl/scripts/generate-schemas.mjs` to regenerate the schema artifacts after an approved inventory change.
 The independently authored `conformance` corpus pins expected bytes and intermediate evidence; its README explains reproduction and experimental coverage limits.

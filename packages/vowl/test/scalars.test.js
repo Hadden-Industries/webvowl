@@ -1,16 +1,143 @@
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
-import * as vowlLanguageTags from "bcp-47";
+import { parse, stringify } from "bcp-47";
 import { canonicalize, decode, encode, profiles } from "vowl";
+import { normalizeLanguageTag } from "../src/languageTag.js";
 
-// Resolve through each actual consumer so an upstream exact pin or deduplication
-// cannot silently substitute one parser for the other in this compatibility check.
-const requireVowl = createRequire(import.meta.url);
-const requireOwlapi = createRequire(requireVowl.resolve("owlapi"));
-const owlapiLanguageTags = await import(
-  pathToFileURL(requireOwlapi.resolve("bcp-47")).href
-);
+// The previous VOWL contract, with patched bcp-47 as a test-only oracle.
+function referenceTag(tag) {
+  if (!/^[A-Za-z0-9-]+$/.test(tag)) {
+    return undefined;
+  }
+  let problem = false;
+  const parsed = parse(tag, {
+    normalize: false,
+    onmessage: () => {
+      problem = true;
+    },
+  });
+  return !problem && stringify(parsed).toLowerCase() === tag.toLowerCase()
+    ? tag.toLowerCase()
+    : undefined;
+}
+
+test("language tags match the previous contract across seeded subtag combinations", () => {
+  let seed = 5646;
+  function pick(values) {
+    seed = (seed * 1664525 + 1013904223) % 2 ** 32;
+    return values[Math.floor((seed / 2 ** 32) * values.length)];
+  }
+  const starts = [
+    "aa",
+    "aaa",
+    "aaaa",
+    "aaaaa",
+    "x",
+    "en",
+    "en-us",
+    "en-aaa",
+    "en-Abcd",
+    "en-x",
+    "en-a-foo",
+    "en-123",
+    "aa-abc-def-ghi",
+  ];
+  const parts = [
+    "aaa",
+    "AB",
+    "123",
+    "abcde",
+    "ABCde",
+    "1901",
+    "0",
+    "A",
+    "x",
+    "abc12345",
+    "abcd",
+    "0abcd",
+    "u",
+    "foo",
+    "a",
+    "A1",
+    "xx",
+    "xxx",
+    "10",
+    "abcde1234",
+    "1abc",
+    "a123",
+    "",
+  ];
+  const budget = { poll() {} };
+  const mismatches = [];
+  for (let i = 0; i < 10000; i++) {
+    const tail = Array.from({ length: pick([1, 2, 3, 4, 5, 6]) }, () =>
+      pick(parts),
+    );
+    const tag = [pick(starts), ...tail].join("-");
+    const expected = referenceTag(tag);
+    const actual = normalizeLanguageTag(tag, budget);
+    if (expected !== actual) {
+      mismatches.push({ tag, expected, actual });
+    }
+  }
+  expect(mismatches).toEqual([]);
+});
+
+test("grandfathered tags preserve their spelling apart from ASCII case", () => {
+  const tags = [
+    "en-GB-oed",
+    "i-ami",
+    "i-bnn",
+    "i-default",
+    "i-enochian",
+    "i-hak",
+    "i-klingon",
+    "i-lux",
+    "i-mingo",
+    "i-navajo",
+    "i-pwn",
+    "i-tao",
+    "i-tay",
+    "i-tsu",
+    "sgn-BE-FR",
+    "sgn-BE-NL",
+    "sgn-CH-DE",
+    "art-lojban",
+    "cel-gaulish",
+    "no-bok",
+    "no-nyn",
+    "zh-guoyu",
+    "zh-hakka",
+    "zh-min",
+    "zh-min-nan",
+    "zh-xiang",
+  ];
+  for (const tag of tags) {
+    const upper = tag.toUpperCase();
+    expect(referenceTag(upper)).toBe(tag.toLowerCase());
+    expect(normalizeLanguageTag(upper, { poll() {} })).toBe(tag.toLowerCase());
+  }
+});
+
+test("long private-use and variant sequences poll for cancellation", () => {
+  for (const tag of [
+    "x" + "-a".repeat(4096),
+    "en-" +
+      Array.from({ length: 4096 }, (_, i) => String(i).padStart(5, "0")).join(
+        "-",
+      ),
+  ]) {
+    let visits = 0;
+    expect(() =>
+      normalizeLanguageTag(tag, {
+        poll() {
+          if (++visits === 1024) {
+            throw new Error("cancelled");
+          }
+        },
+      }),
+    ).toThrow("cancelled");
+  }
+});
 
 const source = () =>
   JSON.parse(
@@ -29,43 +156,26 @@ test.each([
   "x-private",
   "en-x-example",
   "en-u-ca-gregory",
+  "en-Latn-419-abcde-0-ab-A-Foo-X-a-a",
   "de-CH-1901",
   "sl-rozaj-biske-1994",
   "i-klingon",
   "en-GB-oed",
   "zh-min-nan",
-])(
-  "OwlAPI and VOWL language parsers preserve valid tag %s",
-  async (language) => {
-    for (const parser of [owlapiLanguageTags, vowlLanguageTags]) {
-      const problems = [];
-      const value = parser.parse(language, {
-        normalize: false,
-        onmessage: (problem) => problems.push(problem),
-      });
-      expect(problems).toEqual([]);
-      expect(parser.stringify(value).toLowerCase()).toBe(
-        language.toLowerCase(),
-      );
-    }
-    const model = source();
-    model.structural.constructs[0].value.language = language;
-    model.structural.constructs[1].assertion.value.language = language;
-    const document = await canonicalize(model, options);
-    expect(text(document)).toContain(`"language":"${language.toLowerCase()}"`);
-    expect(encode(await decode(encode(document)))).toEqual(encode(document));
-  },
-);
+])("VOWL preserves valid tag %s", async (language) => {
+  expect(referenceTag(language)).toBe(language.toLowerCase());
+  const model = source();
+  model.structural.constructs[0].value.language = language;
+  model.structural.constructs[1].assertion.value.language = language;
+  const document = await canonicalize(model, options);
+  expect(text(document)).toContain(`"language":"${language.toLowerCase()}"`);
+  expect(encode(await decode(encode(document)))).toEqual(encode(document));
+});
 
 test.each(["x", "en-x", "EN-x", "de-1901-x", "en-u-ca-gregory-x"])(
-  "empty private-use suffix %s fails lossless validation with both parsers",
+  "empty private-use suffix %s fails lossless validation",
   async (language) => {
-    for (const parser of [owlapiLanguageTags, vowlLanguageTags]) {
-      const parsed = parser.parse(language, { normalize: false });
-      expect(parser.stringify(parsed).toLowerCase()).not.toBe(
-        language.toLowerCase(),
-      );
-    }
+    expect(referenceTag(language)).toBeUndefined();
     const model = source();
     model.structural.constructs[0].value.language = language;
     await expect(canonicalize(model, options)).rejects.toMatchObject({
@@ -74,16 +184,22 @@ test.each(["x", "en-x", "EN-x", "de-1901-x", "en-u-ca-gregory-x"])(
   },
 );
 
-test.each(["en-a-foo-a-bar", "de-1901-1901", "en_Us", "en-K"])(
-  "rejects malformed RFC5646 tag %s",
-  async (language) => {
-    const model = source();
-    model.structural.constructs[0].value.language = language;
-    await expect(canonicalize(model, options)).rejects.toMatchObject({
-      code: "LANGUAGE_TAG_INVALID",
-    });
-  },
-);
+test.each([
+  "en-a-foo-A-bar",
+  "de-1901-1901",
+  "de-ABCDE-abcde",
+  "en_Us",
+  "en-K",
+  "i-Klingon",
+  "en-abcde\n",
+  "en-abc-def-ghi-jkl",
+])("rejects malformed RFC5646 tag %s", async (language) => {
+  const model = source();
+  model.structural.constructs[0].value.language = language;
+  await expect(canonicalize(model, options)).rejects.toMatchObject({
+    code: "LANGUAGE_TAG_INVALID",
+  });
+});
 
 test("ASCII tag normalization is idempotent and does not change lexical text", async () => {
   const model = source();
