@@ -359,7 +359,11 @@ test("bounded search limits neighborhood cloning before expanding an admitted eq
       },
     });
     const copiedNeighborhoodSizes = [];
+    const copiedReferences = [];
     globalThis.structuredClone = (value, ...options) => {
+      if (value?.kind === "class" && value.iri?.startsWith("urn:C")) {
+        copiedReferences.push(value.iri);
+      }
       if (Array.isArray(value?.equivalentClassReferences)) {
         copiedNeighborhoodSizes.push(value.equivalentClassReferences.length);
       }
@@ -368,10 +372,12 @@ test("bounded search limits neighborhood cloning before expanding an admitted eq
     const result = h.controller.findOntologyElements({
       query: "urn:C",
       limit: 10,
+      offset: 75,
       includeNeighborhood: true,
     });
     globalThis.structuredClone = clone;
     expect(result.matches).toHaveLength(10);
+    expect(copiedReferences).toEqual(result.matches.map(({ iri }) => iri));
     expect(result.totalMatchCount).toBe(count);
     expect(result.optionalFactsTruncated).toBe(true);
     expect(copiedNeighborhoodSizes).toHaveLength(10);
@@ -466,9 +472,12 @@ test.each(["foaf", "goodrelations", "benchmark"])(
               offset: 2,
               includeNeighborhood: true,
             };
-            expect(
-              boundOntologySearchResult(model.find(search), search),
-            ).toEqual(
+            const expected = boundOntologySearchResult(
+              model.find(search),
+              search,
+            );
+            expect(model.findPage(search)).toEqual(expected);
+            expect(expected).toEqual(
               inspector.findOntologyElements({
                 ...search,
                 ontologyInspectionSnapshot: snapshot,

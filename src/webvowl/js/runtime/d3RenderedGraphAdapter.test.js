@@ -1025,6 +1025,41 @@ describe("D3 rendered graph adapter", () => {
     expect((await unpinning).occurrences[0].isPinned).toBe(false);
   });
 
+  test("a full batch reads the drawing once before mutation and once after paint", async () => {
+    const harness = createAdapterHarness();
+    const runtime = harness.renderedGraphRuntime;
+    const renderer = harness.renderedGraphInternalsFixture;
+    const request = replacementRequest(1);
+    const { nodes, applicationBindings } = request.drawing;
+    for (let i = nodes.length; i < 100; i++) {
+      const occurrence = `extra-${i}`;
+      nodes.push({ ...nodes[0], occurrence });
+      applicationBindings.push({
+        ...applicationBindings[0],
+        occurrence,
+        runtimeReference: { loadGeneration: 1, occurrenceId: occurrence },
+      });
+    }
+    const mounting = runtime.replaceCanonicalDrawing(request);
+    harness.renderedGraphTestHarness.completeInitialPaint(1);
+    await mounting;
+    const before = runtime.readRenderedArrangement();
+    const changes = before.occurrences
+      .slice(1)
+      .reverse()
+      .map(({ reference }, i) => ({ reference, xPx: i, yPx: i + 1 }));
+    expect(changes).toHaveLength(100);
+    const reads = jest.spyOn(renderer, "readArrangement");
+    const moving = runtime.setRenderedArrangement({ changes });
+    expect(reads).toHaveBeenCalledTimes(1);
+    harness.renderedGraphTestHarness.completeVisualizationViewApplication(1);
+    const after = await moving;
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(after.occurrences[0]).toEqual(before.occurrences[0]);
+    expect(after.occurrences.slice(1).reverse()).toMatchObject(changes);
+    runtime.dispose();
+  });
+
   test("rejects a whole arrangement request before mutation when any occurrence is absent or retired", async () => {
     const harness = createAdapterHarness();
     await loadGeneration(harness, 1);
@@ -1051,6 +1086,27 @@ describe("D3 rendered graph adapter", () => {
       }),
     ).rejects.toThrow();
     expect(runtime.readRenderedArrangement()).toEqual(next);
+  });
+
+  test("a drawing retired while reading a request cannot receive the batch", async () => {
+    const harness = createAdapterHarness();
+    await loadGeneration(harness, 1);
+    const runtime = harness.renderedGraphRuntime;
+    const apply = jest.spyOn(
+      harness.renderedGraphInternalsFixture,
+      "applyArrangement",
+    );
+    const { reference } = runtime.readRenderedArrangement().occurrences[0];
+    const changes = [{ reference, isPinned: true }];
+    const moving = runtime.setRenderedArrangement({
+      get changes() {
+        runtime.clearRenderedGraph();
+        return changes;
+      },
+    });
+    await expect(moving).rejects.toMatchObject({ name: "AbortError" });
+    expect(apply).not.toHaveBeenCalled();
+    runtime.dispose();
   });
 
   test("selects a drawn occurrence through the same native focus and selection events", async () => {

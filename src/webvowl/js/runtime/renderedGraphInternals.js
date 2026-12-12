@@ -899,11 +899,12 @@ function createGraph(
   }
 
   graph.applyArrangement = function (changes) {
-    const elements = arrangedElements();
+    const elements = new Map();
+    for (const entry of arrangedElements()) {
+      elements.set(entry.rendererKey, entry);
+    }
     const resolved = changes.map((change) => {
-      const occurrence = elements.find(
-        (entry) => entry.rendererKey === change.rendererKey,
-      );
+      const occurrence = elements.get(change.rendererKey);
       if (
         !occurrence ||
         (change.xPx !== undefined && !occurrence.canMove) ||

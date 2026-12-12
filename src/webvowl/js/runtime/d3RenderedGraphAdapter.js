@@ -245,7 +245,6 @@ export function createD3RenderedGraphAdapter(dependencies) {
   let canonicalDisplay = null;
   let canonicalLabelSelection = null;
   let hasBuiltRenderedGraphRoot = false;
-  const occurrenceIdsByRendererKey = new Map();
   let appliedVisualizationView = DEFAULT_APPLIED_VISUALIZATION_VIEW;
   let activeGenerationAbortController = null;
   let activeViewAbortController = null;
@@ -258,6 +257,12 @@ export function createD3RenderedGraphAdapter(dependencies) {
   }
 
   function readRenderedArrangement() {
+    return readArrangementSnapshot();
+  }
+
+  // Renderer keys are private to the drawing that supplied this snapshot.
+  // A revision can rebind a surviving occurrence within the same load.
+  function readArrangementSnapshot(rendererKeys) {
     assertNotDisposed();
     if (activeLoadGeneration === null) {
       throw new Error("No rendered arrangement is available.");
@@ -274,9 +279,9 @@ export function createD3RenderedGraphAdapter(dependencies) {
           if (!positionable) {
             return [];
           }
-          occurrenceIdsByRendererKey.set(
-            rendererKey,
+          rendererKeys?.set(
             positionable.runtimeReference.occurrenceId,
+            rendererKey,
           );
           return [
             {
@@ -362,20 +367,17 @@ export function createD3RenderedGraphAdapter(dependencies) {
   }
 
   function rendererKeyForOccurrence(reference) {
-    const snapshot = readRenderedArrangement();
+    const rendererKeys = new Map();
+    const snapshot = readArrangementSnapshot(rendererKeys);
     if (
-      reference.loadGeneration !== activeLoadGeneration ||
-      !snapshot.occurrences.some(
-        (entry) => entry.reference.occurrenceId === reference.occurrenceId,
-      )
+      reference.loadGeneration !== snapshot.loadGeneration ||
+      !rendererKeys.has(reference.occurrenceId)
     ) {
       throw new RangeError(
         "The selection targets an absent or retired occurrence.",
       );
     }
-    return [...occurrenceIdsByRendererKey].find(
-      ([, id]) => id === reference.occurrenceId,
-    )[0];
+    return rendererKeys.get(reference.occurrenceId);
   }
 
   function retireActiveGeneration(retirementReason) {
@@ -949,7 +951,6 @@ export function createD3RenderedGraphAdapter(dependencies) {
       installCanonicalBindings(null);
       canonicalDisplay = null;
       canonicalLabelSelection = null;
-      occurrenceIdsByRendererKey.clear();
       appliedVisualizationView = DEFAULT_APPLIED_VISUALIZATION_VIEW;
       renderedGraphInternals.clearRenderedGraph();
     },
@@ -972,7 +973,6 @@ export function createD3RenderedGraphAdapter(dependencies) {
       const operationSignal = signal
         ? AbortSignal.any([owner.signal, signal])
         : owner.signal;
-      occurrenceIdsByRendererKey.clear();
       appliedVisualizationView = DEFAULT_APPLIED_VISUALIZATION_VIEW;
       try {
         if (!hasBuiltRenderedGraphRoot) {
@@ -1275,13 +1275,20 @@ export function createD3RenderedGraphAdapter(dependencies) {
     async setRenderedArrangement(request, { signal } = {}) {
       assertNotDisposed();
       signal?.throwIfAborted();
+      const rendererKeys = new Map();
+      const bindings = canonicalBindings;
       const changes = resolveRenderedArrangementChanges(
-        readRenderedArrangement(),
+        readArrangementSnapshot(rendererKeys),
         request,
       );
+      if (bindings !== canonicalBindings) {
+        throw createAbortError(
+          "The drawing changed during arrangement validation.",
+        );
+      }
       const resolved = changes.map(({ reference, ...change }) => ({
         ...change,
-        rendererKey: rendererKeyForOccurrence(reference),
+        rendererKey: rendererKeys.get(reference.occurrenceId),
       }));
       const loadGeneration = activeLoadGeneration;
       const viewSignal = beginVisualizationRequest(signal);

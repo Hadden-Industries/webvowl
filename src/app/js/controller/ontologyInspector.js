@@ -427,17 +427,15 @@ function collectSemanticReferences(ontologyInspectionSnapshot) {
   );
 }
 
-function findOntologyElements(
-  {
+function findOntologyElements(request, preparation, { paged = false } = {}) {
+  const {
     ontologyInspectionSnapshot,
     visibleRenderedGraphSnapshot,
     query,
     kinds,
     includeNeighborhood = false,
     language,
-  },
-  preparation,
-) {
+  } = request;
   const loadGeneration = assertAgreeingLoadGeneration(
     ontologyInspectionSnapshot,
     visibleRenderedGraphSnapshot,
@@ -509,7 +507,7 @@ function findOntologyElements(
     );
   });
 
-  const matches = rankedMatches.map(({ elementRecord, kind }) => {
+  function createMatch({ elementRecord, kind }) {
     const ontologyElementReference = structuredClone(
       elementRecord.ontologyElementReference,
     );
@@ -548,11 +546,24 @@ function findOntologyElements(
       });
     }
     return Object.freeze(match);
-  });
+  }
 
+  // Rank all semantic identities for exact totals, then clone and label only
+  // the requested page. Internal queries still return the complete answer.
+  if (paged) {
+    return boundSearchPage(
+      {
+        loadGeneration,
+        matches: rankedMatches,
+        totalMatchCount: rankedMatches.length,
+      },
+      request,
+      createMatch,
+    );
+  }
   return Object.freeze({
     loadGeneration,
-    matches: Object.freeze(matches),
+    matches: Object.freeze(rankedMatches.map(createMatch)),
     totalMatchCount: rankedMatches.length,
     optionalFactsTruncated: false,
     isTruncated: false,
@@ -735,32 +746,35 @@ function resolveFocusableOntologyElementReferences(
 /**
  * Prepare immutable inspection queries lazily. The owning read model binds this
  * object to one accepted presentation; callers supply current visibility on
- * every query. No result limits or mutable preparation escape this boundary.
+ * every query. The full and paged reads share preparation, never results.
  */
 export function prepareOntologyQueries(ontologyInspectionSnapshot) {
   let search;
   let description;
   let references;
+  function find(request, options) {
+    search ??= {
+      recordsByKind: new Map(
+        Object.entries(RECORD_COLLECTION_FIELD_NAMES_BY_KIND).map(
+          ([kind, field]) => [
+            kind,
+            semanticSearchRecords(ontologyInspectionSnapshot[field]),
+          ],
+        ),
+      ),
+      labelTextsByReferenceKey: indexLabelTextsByReferenceKey(
+        ontologyInspectionSnapshot,
+      ),
+    };
+    return findOntologyElements(
+      { ...request, ontologyInspectionSnapshot },
+      search,
+      options,
+    );
+  }
   return Object.freeze({
-    find(request) {
-      search ??= {
-        recordsByKind: new Map(
-          Object.entries(RECORD_COLLECTION_FIELD_NAMES_BY_KIND).map(
-            ([kind, field]) => [
-              kind,
-              semanticSearchRecords(ontologyInspectionSnapshot[field]),
-            ],
-          ),
-        ),
-        labelTextsByReferenceKey: indexLabelTextsByReferenceKey(
-          ontologyInspectionSnapshot,
-        ),
-      };
-      return findOntologyElements(
-        { ...request, ontologyInspectionSnapshot },
-        search,
-      );
-    },
+    find: (request) => find(request),
+    findPage: (request) => find(request, { paged: true }),
     describe(request) {
       if (!description) {
         const recordsByReferenceKey = indexDescriptionRecords(
@@ -789,20 +803,26 @@ export function prepareOntologyQueries(ontologyInspectionSnapshot) {
 }
 
 /** Apply existing public search pagination, text and neighborhood limits. */
-export function boundOntologySearchResult(result, { limit, offset = 0 } = {}) {
+export function boundOntologySearchResult(result, request) {
+  return boundSearchPage(result, request, (match) => match);
+}
+
+function boundSearchPage(result, { limit, offset = 0 } = {}, createMatch) {
   const matchLimit = resolveMatchLimit(limit);
   if (!Number.isSafeInteger(offset) || offset < 0) {
     throw new RangeError(
       "A search offset must be a non-negative safe integer.",
     );
   }
-  const truncation = createTruncationTracker();
   const optional = createTruncationTracker();
-  const matches = boundResultCollection(
-    result.matches.slice(offset),
-    matchLimit,
-    truncation,
-  ).map((match) => {
+  const end =
+    matchLimit === undefined ? result.matches.length : offset + matchLimit;
+  const page =
+    offset === 0 && end >= result.matches.length
+      ? result.matches
+      : result.matches.slice(offset, end);
+  const matches = page.map((row) => {
+    const match = createMatch(row);
     const readNeighborhood = searchNeighborhoodReaders.get(match);
     // Do not spread the match: that would evaluate the complete-facts getter
     // before the public limit can stop the relation iterator.
@@ -838,7 +858,7 @@ export function boundOntologySearchResult(result, { limit, offset = 0 } = {}) {
     matches: Object.freeze(matches),
     totalMatchCount: result.totalMatchCount,
     optionalFactsTruncated: optional.isTruncated,
-    isTruncated: truncation.isTruncated || optional.isTruncated,
+    isTruncated: end < result.matches.length || optional.isTruncated,
   });
 }
 
@@ -949,7 +969,7 @@ export function createOntologyInspector() {
     },
 
     findOntologyElements(request) {
-      return boundOntologySearchResult(findOntologyElements(request), request);
+      return findOntologyElements(request, undefined, { paged: true });
     },
     describeOntologyElements,
     resolveFocusableOntologyElementReferences(request) {

@@ -14,7 +14,6 @@ import { assertCanonicalInputTextByteLimit } from "./canonicalInputByteLimit.js"
 import { applyCanonicalEditorCommand } from "./canonicalVowlEditorCommands.js";
 import {
   createOntologyInspector,
-  boundOntologySearchResult,
   boundOntologyFocusResult,
 } from "./ontologyInspector.js";
 import { createCanonicalSemanticReferences } from "./canonicalVowlInspectionProjector.js";
@@ -1447,15 +1446,12 @@ export function createCanonicalWebVowlController({
     },
     findOntologyElements(request) {
       current("findOntologyElements");
-      return boundOntologySearchResult(
-        session.readModel().find({
-          visibleRenderedGraphSnapshot:
-            runtime.readVisibleRenderedGraphSnapshot(),
-          ...request,
-          language: state.view?.language,
-        }),
-        request,
-      );
+      return session.readModel().findPage({
+        visibleRenderedGraphSnapshot:
+          runtime.readVisibleRenderedGraphSnapshot(),
+        ...request,
+        language: state.view?.language,
+      });
     },
     describeOntologyElements(request) {
       current("describeOntologyElements");
