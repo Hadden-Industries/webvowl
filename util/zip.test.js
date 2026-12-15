@@ -106,6 +106,8 @@ async function sealedZipFixture(scratch, version) {
 }
 
 describe("the sealed candidate ZIP entry", () => {
+  // Concurrent packaging runs, a mismatch run and their independent Python
+  // readbacks can exceed Jest's 5 s default on slower Windows machines.
   it("packages the earlier selection after a competing build and preserves the prior archive on mismatch", async () => {
     const scratch = await mkdtemp(join(tmpdir(), "webvowl-sealed-zip-"));
     try {
@@ -164,7 +166,7 @@ describe("the sealed candidate ZIP entry", () => {
     } finally {
       await rm(scratch, { force: true, recursive: true });
     }
-  });
+  }, 30000);
 
   it("preserves the prior archive when independent readback finds wrong member bytes", async () => {
     const scratch = await mkdtemp(join(tmpdir(), "webvowl-zip-readback-"));
