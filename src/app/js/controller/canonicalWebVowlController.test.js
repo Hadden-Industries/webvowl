@@ -1173,6 +1173,51 @@ test("archived-source status remains in UI state while exports retain only sourc
   controller.dispose();
 });
 
+test.each([
+  [
+    "rejects",
+    () => Promise.reject(new TypeError("Failed to fetch module")),
+    false,
+  ],
+  [
+    "cannot start",
+    () => ({
+      start() {
+        throw new Error("observation start failed");
+      },
+      dispose: jest.fn(),
+    }),
+    true,
+  ],
+])(
+  "a committed load stays ready when cache observation %s",
+  async (_label, observeCache, disposes) => {
+    const { controller, load, acquisition } = setup();
+    let observation;
+    acquisition.observeCache = async () => {
+      observation = await observeCache();
+      return observation;
+    };
+    const state = await load("https://example.test/observed.owl");
+    expect(state).toMatchObject({
+      status: "ready",
+      source: { identity: "https://example.test/observed.owl" },
+    });
+    expect(state.error).toBeNull();
+    expect(state.warnings).toContain(
+      "Ontology cache status is unavailable. The document remains available.",
+    );
+    expect(controller.getState()).toBe(state);
+    if (disposes) {
+      expect(observation.dispose).toHaveBeenCalledTimes(1);
+    }
+    await expect(controller.refreshOntologySource()).rejects.toThrow(
+      "No archived source is active.",
+    );
+    controller.dispose();
+  },
+);
+
 test.each(["original", "turtle", "vowl-json"])(
   "%s publication is cancelled as soon as source replacement starts",
   async (format) => {

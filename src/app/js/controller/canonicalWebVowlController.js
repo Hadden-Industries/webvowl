@@ -1186,28 +1186,44 @@ export function createCanonicalWebVowlController({
           editorMode: { isEditorMode: editorOptions.isEditorMode },
         });
         loadedSource = retained;
-        const observation = await acquisition.observeCache?.(
-          request.bytes,
-          imports,
-          {
-            readIdentity: () => ({
-              loadGeneration: state.loadGeneration,
-              documentRevision: state.documentRevision,
-            }),
-            onStatus: (cache) =>
-              publish({ source: { ...state.source, cache } }),
-          },
-        );
-        if (observation) {
-          if (
-            disposed ||
-            state.loadGeneration !== accepted.loadGeneration ||
-            state.documentRevision !== accepted.documentRevision
-          ) {
-            observation.dispose();
-          } else {
-            cacheObservation = observation;
-            observation.start();
+        const committed = () =>
+          !disposed &&
+          state.loadGeneration === accepted.loadGeneration &&
+          state.documentRevision === accepted.documentRevision;
+        // The load is committed and published as ready. Cache observation is
+        // best-effort follow-up work: its failure, such as a lazily imported
+        // module removed by a newer deployment, must not reject the load.
+        let observation;
+        try {
+          observation = await acquisition.observeCache?.(
+            request.bytes,
+            imports,
+            {
+              readIdentity: () => ({
+                loadGeneration: state.loadGeneration,
+                documentRevision: state.documentRevision,
+              }),
+              onStatus: (cache) =>
+                publish({ source: { ...state.source, cache } }),
+            },
+          );
+          if (observation) {
+            if (committed()) {
+              cacheObservation = observation;
+              observation.start();
+            } else {
+              observation.dispose();
+            }
+          }
+        } catch {
+          if (observation && cacheObservation === observation) {
+            cacheObservation = undefined;
+          }
+          observation?.dispose();
+          const warning =
+            "Ontology cache status is unavailable. The document remains available.";
+          if (committed() && !state.warnings.includes(warning)) {
+            publish({ warnings: [...state.warnings, warning] });
           }
         }
         return state;
