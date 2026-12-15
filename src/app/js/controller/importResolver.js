@@ -72,7 +72,17 @@ const requestDeadline = (signal, timeoutMs) => {
 
 const fileNameFromUrl = (url) => {
   const fileName = url.pathname.split("/").filter(Boolean).at(-1);
-  return fileName ? decodeURIComponent(fileName) : undefined;
+  if (!fileName) {
+    return undefined;
+  }
+  try {
+    return decodeURIComponent(fileName);
+  } catch {
+    // A Latin-1 escape such as %E9, or a bare %, is not UTF-8 percent
+    // encoding. Keep the URL spelling, and with it the parser's extension
+    // hint, rather than failing a download that has already succeeded.
+    return fileName;
+  }
 };
 
 export class WebVowlImportResolver {

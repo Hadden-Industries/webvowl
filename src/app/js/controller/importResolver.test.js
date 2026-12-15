@@ -25,6 +25,35 @@ test("byte acquisition retains exact response bytes and final redirect context",
   expect(fetchImpl.mock.calls[0][1]).toMatchObject({ credentials: "omit" });
 });
 
+test.each([
+  ["onto.ttl", "onto.ttl"],
+  ["caf%C3%A9.ttl", "café.ttl"],
+  ["caf%E9.ttl", "caf%E9.ttl"],
+  ["100%.ttl", "100%.ttl"],
+])(
+  "a final URL ending in %s yields its bytes and file name %s",
+  async (segment, fileName) => {
+    const body =
+      "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://example.org/o> a owl:Ontology .\n";
+    const fetchImpl = async (requested) => {
+      const response = new Response(body, {
+        headers: { "content-type": "text/turtle" },
+      });
+      Object.defineProperty(response, "url", { value: requested });
+      return response;
+    };
+    const resolver = new WebVowlImportResolver({ fetchImpl });
+    const url = `http://example.org/${segment}`;
+
+    const acquired = await resolver.loadBytes(url);
+    expect(new TextDecoder().decode(acquired.bytes)).toBe(body);
+    expect(acquired.fileName).toBe(fileName);
+
+    const source = await resolver.load(url);
+    expect(source.getFileName()).toBe(fileName);
+  },
+);
+
 test("streamed byte acquisition stops and cancels before accepting an oversized body", async () => {
   const cancel = jest.fn();
   const body = new ReadableStream({
