@@ -206,6 +206,11 @@ jobs:
         run: |
           node util/installSelectedNpm.mjs
           npm ci --ignore-scripts
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: webvowl/.python-version
+      - name: Create isolated Python environment for ZIP readback
+        run: python -m venv .venv
       - run: npm run build
       - run: npm test -- --runInBand
       - name: Check deterministic production byte and worker-closure budgets

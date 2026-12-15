@@ -165,6 +165,29 @@ test("Python provisioning preserves the repository selector and isolated locked 
   );
 });
 
+test("application tests get the standard-library Python that ZIP readback needs", () => {
+  const steps = workflow.jobs.application.steps;
+  const provisioning = steps.findIndex((step) =>
+    step.uses?.startsWith("actions/setup-python@"),
+  );
+  const environment = steps.findIndex(
+    (step) => step.run === "python -m venv .venv",
+  );
+  const tests = steps.findIndex(
+    (step) => step.run === "npm test -- --runInBand",
+  );
+  expect(steps[provisioning].with).toEqual({
+    "python-version-file": "webvowl/.python-version",
+  });
+  expect(steps[provisioning].uses).toBe(
+    workflow.jobs.tooling.steps.find((step) =>
+      step.uses?.startsWith("actions/setup-python@"),
+    ).uses,
+  );
+  expect(environment).toBeGreaterThan(provisioning);
+  expect(tests).toBeGreaterThan(environment);
+});
+
 test("reuse wiring authenticates a bounded immutable receipt and preserves required gate", () => {
   expect(workflow.jobs.scope.permissions).toEqual({
     contents: "read",
