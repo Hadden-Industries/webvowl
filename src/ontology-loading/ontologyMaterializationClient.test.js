@@ -571,10 +571,17 @@ test.each(["waiter", "owner"])(
     }
     const reason = new Error("cancel this caller");
     (cancelled === "owner" ? owner : waiter).abort(reason);
+    let timer;
     try {
-      for (let index = 0; index < 50 && !secondSettled; index++) {
-        await new Promise(setImmediate);
-      }
+      // The shared read is never released before this check, so settling at
+      // all proves independence. Policy verification uses asynchronous
+      // digests, so bound the wait in time rather than in event-loop turns.
+      await Promise.race([
+        secondOutcome,
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, 2000);
+        }),
+      ]);
       expect(secondSettled).toBe(true);
       const [result] = await secondOutcome;
       if (cancelled === "waiter") {
@@ -589,6 +596,7 @@ test.each(["waiter", "owner"])(
         });
       }
     } finally {
+      clearTimeout(timer);
       release();
       owner.abort();
       waiter.abort();
