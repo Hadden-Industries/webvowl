@@ -8,8 +8,8 @@ import {
 
 const scope = JSON.parse(
   await readPinned({
-    path: "supplemental/owl-mapping/source-v2/provenance-portable.json",
-    sha256: "b69dc12489022356c2fd3c49e54b4fabda57db16b29f7d17a42a39593d0f02c6",
+    path: "supplemental/owl-mapping/source-v2/provenance-npm-layout.json",
+    sha256: "ecc7e27a0c0652557fe6d24cb3835046c373daa6ff25301361b37d2d9802996f",
   }),
 );
 const corpus = await loadCorpus();
