@@ -3558,7 +3558,7 @@
     {
       "base": "conformance",
       "path": "supplemental/mapping-counterexamples/auditor-v2/controls-manifest.json",
-      "sha256": "e75bf49e4fa03d8aca31b37fbd64c7e9d55717e3aa74a7fb9304d9db77368c88",
+      "sha256": "13be15a77994a280ab21ca388f6c1dca2bc2e9fb6e5dc9f1cbb2f6fef405ac07",
       "byteLength": 25579
     },
     {
@@ -3714,7 +3714,7 @@
     {
       "base": "conformance",
       "path": "supplemental/mapping-counterexamples/auditor-v2/derive.mjs",
-      "sha256": "d339c0fad34b041813ab24c2823e679c4e7e8aa7f1e808164200fdc5bc77ca16",
+      "sha256": "006196e726297938c071278a1a135f7cc13367f3e283e5fa9d8394e56fe64ea3",
       "byteLength": 9973
     },
     {
@@ -3726,7 +3726,7 @@
     {
       "base": "conformance",
       "path": "supplemental/mapping-counterexamples/auditor-v2/template-audit-evidence.json",
-      "sha256": "325e274a37b6f799f2aa69d6cbf8d234d5aec8733aa7c0d6c58028a9c780bc0e",
+      "sha256": "82b50770645050202b20651389dbf3a8ec595f36e76f6bd5610edfa4791ec129",
       "byteLength": 1049839
     },
     {
@@ -14076,7 +14076,7 @@
     {
       "base": "conformance",
       "path": "supplemental/mapping-counterexamples/provenance-index.json",
-      "sha256": "d3faacaded67d017d8f8d590fea87543e684578764d1a2af6889448e6db8f20c",
+      "sha256": "2c55712a6124edccf012ddb9aeb74eec3cedaadf7d70d214e8f6047c97b64ac3",
       "byteLength": 1229164
     },
     {

@@ -2,7 +2,7 @@
   "format": "independent-canonical-vowl-owl-source-revision-portable-loader-v2",
   "predecessor": {
     "path": "supplemental/owl-mapping/source-v2/provenance.json",
-    "sha256": "ba6a1ee75e2d7011b61336910514ad2878297048b3d0bc82a0eefbc5f4916af7"
+    "sha256": "8db154fe9a8164890fd97daf0545d3c9aef29c939d73681095e23719afb9e494"
   },
   "reason": "The initial source-v2 loader used native structuredClone for an intermediate JSON record copy. Jest's VM context can receive a host-realm clone, causing prototype-sensitive deepStrictEqual to fail on identical JSON data before any adapter call. This version uses JSON parse/stringify for that data-only copy and retains every value, reference, before/after byte reconstruction and historical pin check. The original loader, receipt and every expectation remain unchanged.",
   "counts": {
@@ -16,24 +16,24 @@
   "artifacts": [
     {
       "path": "supplemental/owl-mapping/source-v2/provenance.json",
-      "sha256": "ba6a1ee75e2d7011b61336910514ad2878297048b3d0bc82a0eefbc5f4916af7"
+      "sha256": "8db154fe9a8164890fd97daf0545d3c9aef29c939d73681095e23719afb9e494"
     },
     {
       "path": "supplemental/owl-mapping/source-v2/manifest.json",
-      "sha256": "84578b5c9abb5e37f3c39f8932dcb0711681ec18262cca2eebecdc0c8c99a68c"
+      "sha256": "694f248513ff09c8fe12834c22673c7518a9ba2eed37e5ba1a5be81b1cbdc666"
     },
     {
       "path": "supplemental/owl-mapping/provenance-index.json",
-      "sha256": "3ebdcce7388a8648516dedcc03bd597ac777ef71f30cb276f9db7354a70f72d7"
+      "sha256": "bae541ed4545245bcf2abdddcfc5011c13ee06e013110f2ce03efc291f643038"
     },
     {
       "path": "supplemental/owl-mapping/source-v2/derive.mjs",
-      "sha256": "db2bee09229bf855a75cbd17a3b8a279f3984a751e63179b6fbcdad756b8a147",
+      "sha256": "1534407353aa04c63054a02b7519c6774575e9e10e4634b615e662e84c12181a",
       "byteLength": 5489
     },
     {
       "path": "supplemental/owl-mapping/source-v2/README.md",
-      "sha256": "477bfdc19c1b0120be3ffaadec3c9d316f374189a903facd9ea50dc38b8e565b",
+      "sha256": "27d0e823038f645e76bd1281b5925f9397c3536d63aced09d89063e63069114d",
       "byteLength": 2597
     },
     {
@@ -328,7 +328,7 @@
     },
     {
       "path": "supplemental/owl-mapping/source-v2/catalog.mjs",
-      "sha256": "6d76fd465b6aa2e413c6b40ec5efa63e16ce7eb1e98785bccb24085d8f68b95d",
+      "sha256": "4a7388c1f3b39897ea2b56003b7fc2ccd1e96998e76c34e6b1200009fb5e3ea0",
       "byteLength": 2461
     },
     {
@@ -338,12 +338,12 @@
     },
     {
       "path": "supplemental/owl-mapping/source-v2/catalog-portable.mjs",
-      "sha256": "e26548b5392480f949a3480a7751ae34d402d43edd91724bf85bfd3c0185e74d",
+      "sha256": "c890004c1d71e84cd85f24a4433e7afcec05d241fb1bd2ee9d44d7b45dc2e075",
       "byteLength": 2624
     },
     {
       "path": "supplemental/owl-mapping/source-v2/verify-portable.mjs",
-      "sha256": "0e3defd76a263c279e12579e98450796c362efb18689660e2d04d38b6b347a6b",
+      "sha256": "5fbca53616226295f7399e3c44c703b9b2401820c2600034d224a3f291797305",
       "byteLength": 1670
     }
   ]

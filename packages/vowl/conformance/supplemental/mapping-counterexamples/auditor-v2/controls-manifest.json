@@ -11,7 +11,7 @@
     },
     "provenance": {
       "path": "supplemental/mapping-counterexamples/provenance-index.json",
-      "sha256": "d3faacaded67d017d8f8d590fea87543e684578764d1a2af6889448e6db8f20c"
+      "sha256": "2c55712a6124edccf012ddb9aeb74eec3cedaadf7d70d214e8f6047c97b64ac3"
     }
   },
   "sourceArtifacts": [
@@ -27,7 +27,7 @@
     },
     {
       "path": "supplemental/mapping-counterexamples/auditor-v2/derive.mjs",
-      "sha256": "d339c0fad34b041813ab24c2823e679c4e7e8aa7f1e808164200fdc5bc77ca16",
+      "sha256": "006196e726297938c071278a1a135f7cc13367f3e283e5fa9d8394e56fe64ea3",
       "byteLength": 9973
     }
   ],

@@ -8,7 +8,7 @@ import { hash, json, localPin, pin, readPinned } from "../support.mjs";
 
 const previousScope = {
   path: "supplemental/owl-mapping/provenance-index.json",
-  sha256: "3ebdcce7388a8648516dedcc03bd597ac777ef71f30cb276f9db7354a70f72d7",
+  sha256: "bae541ed4545245bcf2abdddcfc5011c13ee06e013110f2ce03efc291f643038",
 };
 const scope = JSON.parse(await readPinned(previousScope));
 for (const reference of scope.artifacts) await readPinned(reference);

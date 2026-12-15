@@ -2,7 +2,7 @@
   "format": "independent-canonical-vowl-owl-source-revision-v2",
   "previousScope": {
     "path": "supplemental/owl-mapping/provenance-index.json",
-    "sha256": "3ebdcce7388a8648516dedcc03bd597ac777ef71f30cb276f9db7354a70f72d7"
+    "sha256": "bae541ed4545245bcf2abdddcfc5011c13ee06e013110f2ce03efc291f643038"
   },
   "previousManifests": [
     {
@@ -30,12 +30,12 @@
   "producerSources": [
     {
       "path": "supplemental/owl-mapping/source-v2/derive.mjs",
-      "sha256": "db2bee09229bf855a75cbd17a3b8a279f3984a751e63179b6fbcdad756b8a147",
+      "sha256": "1534407353aa04c63054a02b7519c6774575e9e10e4634b615e662e84c12181a",
       "byteLength": 5489
     },
     {
       "path": "supplemental/owl-mapping/source-v2/README.md",
-      "sha256": "477bfdc19c1b0120be3ffaadec3c9d316f374189a903facd9ea50dc38b8e565b",
+      "sha256": "27d0e823038f645e76bd1281b5925f9397c3536d63aced09d89063e63069114d",
       "byteLength": 2597
     }
   ],

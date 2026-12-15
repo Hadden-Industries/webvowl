@@ -6,7 +6,7 @@ import { hash, readPinned } from "../support.mjs";
 
 export const sourceRevisionPin = {
   path: "supplemental/owl-mapping/source-v2/manifest.json",
-  sha256: "84578b5c9abb5e37f3c39f8932dcb0711681ec18262cca2eebecdc0c8c99a68c",
+  sha256: "694f248513ff09c8fe12834c22673c7518a9ba2eed37e5ba1a5be81b1cbdc666",
 };
 export async function loadCorpus() {
   const revision = JSON.parse(await readPinned(sourceRevisionPin));

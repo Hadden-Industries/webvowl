@@ -44,7 +44,7 @@
   },
   "frozenFieldScope": {
     "path": "supplemental/field-contract/provenance-index.json",
-    "sha256": "551b1a9fa54e7fae765ab1167e5a89f02b67973ddcf6143c21639e4af2aca2ca"
+    "sha256": "e837a760f846bac460ad466bef0f01ebe11acf8f5d4274130a7a8c4239b069fd"
   },
   "sourceArtifacts": [
     {
@@ -61,7 +61,7 @@
     },
     {
       "path": "supplemental/mapping-counterexamples/derive-core.mjs",
-      "sha256": "0b6180b3b3775e00927ec4b6e22a35b776af9c7cd2a58e38223f778ded313240"
+      "sha256": "4dcc10cff1ba33738f8eb2968cd475f0de34dff16e624674a0cf0d149c7eda03"
     },
     {
       "path": "supplemental/mapping-counterexamples/check-projection-fixtures.mjs",

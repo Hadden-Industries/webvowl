@@ -4,7 +4,7 @@ import { loadCorpus } from "./catalog-portable.mjs";
 import { json, localPin, pin, readPinned } from "../support.mjs";
 const predecessor = {
   path: "supplemental/owl-mapping/source-v2/provenance.json",
-  sha256: "ba6a1ee75e2d7011b61336910514ad2878297048b3d0bc82a0eefbc5f4916af7",
+  sha256: "8db154fe9a8164890fd97daf0545d3c9aef29c939d73681095e23719afb9e494",
 };
 const prior = JSON.parse(await readPinned(predecessor));
 const corpus = await loadCorpus();
