@@ -1443,17 +1443,19 @@ function projectedJsonValue(candidateValue) {
   if (Object.prototype.toString.call(candidateValue) !== "[object Object]") {
     return undefined;
   }
-  const projectedRecord = {};
+  const projectedFields = [];
   for (const [fieldName, fieldValue] of Object.entries(candidateValue)) {
     if (INTERNAL_FIELD_NAMES_NEVER_PROJECTED.includes(fieldName)) {
       continue;
     }
     const projectedFieldValue = projectedJsonValue(fieldValue);
     if (projectedFieldValue !== undefined) {
-      projectedRecord[fieldName] = projectedFieldValue;
+      projectedFields.push([fieldName, projectedFieldValue]);
     }
   }
-  return projectedRecord;
+  // Object.fromEntries defines own data properties, so a field named
+  // __proto__ stays a field instead of replacing the record's prototype.
+  return Object.fromEntries(projectedFields);
 }
 
 function serializedLength(projectedResult) {
