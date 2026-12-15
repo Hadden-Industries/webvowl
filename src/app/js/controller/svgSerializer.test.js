@@ -290,6 +290,35 @@ describe("detached rendered SVG serialization", () => {
     });
   }
 
+  test("replaces characters that XML 1.0 forbids in drawn text and attributes", () => {
+    const label = documentObject.createElementNS(SVG_NAMESPACE_IRI, "text");
+    label.setAttribute("data-label", "Start\u0001End");
+    label.textContent = "Bell\u0007Class\ttab\nline \u{1F600} ￿";
+    fixture.detachedSvgRoot.appendChild(label);
+
+    const serializedSvgText = createSerializer().serializeRenderedSvgSnapshot({
+      renderedSvgSnapshot: fixture.renderedSvgSnapshot,
+      viewRecipe: createViewRecipe(),
+    });
+
+    expect(serializedSvgText).toContain('data-label="Start�End"');
+    expect(serializedSvgText).toContain("Bell�Class\ttab\nline \u{1F600} �");
+    const disallowed = [...serializedSvgText]
+      .map((character) => character.codePointAt(0))
+      .filter(
+        (codePoint) =>
+          !(
+            codePoint === 0x9 ||
+            codePoint === 0xa ||
+            codePoint === 0xd ||
+            (codePoint >= 0x20 && codePoint <= 0xd7ff) ||
+            (codePoint >= 0xe000 && codePoint <= 0xfffd) ||
+            (codePoint >= 0x10000 && codePoint <= 0x10ffff)
+          ),
+      );
+    expect(disallowed).toEqual([]);
+  });
+
   test("preserves styled Unicode SVG content and supplies portable root attributes", () => {
     const serializedSvgText = createSerializer().serializeRenderedSvgSnapshot({
       renderedSvgSnapshot: fixture.renderedSvgSnapshot,
