@@ -87,7 +87,8 @@ A fresh open gets a new context.
 Within a load, WebVOWL reuses its catalog, bytes and policy evidence.
 Only a browser network/CORS failure reported by the direct resolver's native `MissingImportError` with a `TypeError` cause permits materialization.
 Readable HTTP failures, cancellation, parser/profile failures and resource/host limits do not.
-Pending work follows only its bounded, source-specific status location and Retry-After; status observation never resubmits work.
+Pending work follows only its bounded, source-specific status location; status observation never resubmits work.
+Polling honors a usable Retry-After and otherwise backs off 1, 2, 4 and 8 seconds with jitter; a past date means poll now.
 
 Each cached read checks closed provider schemas, exact logical source identity, resolution/version/validation/policy identities, approved policy, origin parser context and artifact length/SHA-256.
 Metadata links are constructed against the configured service origin.

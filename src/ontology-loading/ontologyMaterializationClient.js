@@ -70,6 +70,16 @@ export function createOntologyMaterializationClient({
         ? Number(value) * 1000
         : Date.parse(value) - now();
   }
+  // Status polling treats Retry-After as advice. Without a usable value,
+  // back off 1/2/4/8 s with ±20% jitter under an 8 s ceiling. An HTTP date
+  // already in the past, for example under clock skew, means poll now.
+  function pendingRetryDelay(response, count) {
+    const hint = retryDelay(response, null);
+    if (hint === null || Number.isNaN(hint)) {
+      return Math.min(8000, 1000 * 2 ** count * (0.8 + Math.random() * 0.4));
+    }
+    return Math.max(0, hint);
+  }
 
   async function request(url, { signal, ...options } = {}) {
     signal?.throwIfAborted();
@@ -285,14 +295,14 @@ export function createOntologyMaterializationClient({
       ) {
         throw new OntologyCacheError();
       }
-      const delay = retryDelay(response);
+      const delay = pendingRetryDelay(response, count);
       // A ready-to-run producer need not impose a multi-second floor. Keep
       // zero hints bounded, progressively back off, and honor longer hints.
       const pollingDelay = Math.max(
         delay,
         Math.min(4000, 100 * 2 ** count + Math.random() * 50),
       );
-      if (!Number.isFinite(delay) || delay < 0 || now() + pollingDelay >= end) {
+      if (now() + pollingDelay >= end) {
         throw new OntologyCacheError("CACHE_PENDING");
       }
       if (response.headers.get("location") !== expectedUrl) {

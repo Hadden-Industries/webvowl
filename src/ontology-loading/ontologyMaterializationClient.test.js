@@ -1169,6 +1169,86 @@ test.each([
   },
 );
 
+test.each([
+  ["an absent", {}, [800, 1600, 3200, 6400, 8000]],
+  ["an unparseable", { "retry-after": "soon" }, [800, 1600, 3200, 6400, 8000]],
+  [
+    "a past-date",
+    { "retry-after": "Wed, 21 Oct 2015 07:28:00 GMT" },
+    [100, 200, 400, 800, 1600],
+  ],
+])(
+  "pending polling with %s Retry-After backs off and reaches the artifact",
+  async (_label, hintHeaders, expectedDelays) => {
+    const pending = example("pending-materialization");
+    const originalTimer = globalThis.setTimeout;
+    const delays = [];
+    const timer = jest
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation((callback, milliseconds) => {
+        delays.push(milliseconds);
+        return originalTimer(callback, 0);
+      });
+    const random = jest.spyOn(Math, "random").mockReturnValue(0);
+    let polls = 0;
+    try {
+      const { client, fetchImpl } = harness({
+        api({ url, options, response, pointer }) {
+          if (options.method !== "POST" && ++polls === expectedDelays.length) {
+            return response(
+              encoder.encode(fixtures.ontologySource.utf8Text),
+              `${pointer.currentBinding.artifactIri}?source=${pointer.sourceKey}&binding=${pointer.currentBinding.resolutionIdentity}`,
+            );
+          }
+          return response(JSON.stringify(pending), url, 202, {
+            "content-type": "application/json",
+            location: pending.statusIri,
+            ...hintHeaders,
+          });
+        },
+      });
+      expect((await client.materialize(source)).documentIri).toBe(
+        fixtures.ontologySource.parserDocumentIri,
+      );
+      expect(delays).toEqual(expectedDelays);
+      expect(
+        fetchImpl.mock.calls.filter(([, options]) => options.method === "POST"),
+      ).toHaveLength(1);
+    } finally {
+      timer.mockRestore();
+      random.mockRestore();
+    }
+  },
+);
+
+test.each([
+  ["a numeric hint beyond the deadline", { "retry-after": "61" }],
+  ["an absent hint", {}],
+])(
+  "pending polling still stops at the deadline with %s",
+  async (_label, hintHeaders) => {
+    const pending = example("pending-materialization");
+    const { options, fetchImpl } = harness({
+      api({ url, response }) {
+        return response(JSON.stringify(pending), url, 202, {
+          "content-type": "application/json",
+          location: pending.statusIri,
+          ...hintHeaders,
+        });
+      },
+    });
+    const client = createOntologyMaterializationClient({
+      ...options,
+      deadlineMs: 500,
+    });
+    await expect(client.materialize(source)).rejects.toHaveProperty(
+      "code",
+      "CACHE_PENDING",
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  },
+);
+
 test("a pending observation never schedules a wait beyond its remaining deadline", async () => {
   const pending = example("pending-materialization");
   const { options, fetchImpl } = harness({
