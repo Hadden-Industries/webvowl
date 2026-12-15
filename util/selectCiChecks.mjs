@@ -9,6 +9,9 @@ const fullChecks = () => ({ full: true, documents: null });
 export function isDocumentation(path) {
   return (
     path !== "AGENTS.md" &&
+    // Conformance READMEs are pinned corpus members: an edit must run the
+    // suites that verify their hashes.
+    !path.startsWith("packages/vowl/conformance/") &&
     /^(?:[^/]+|docs\/.+|packages\/vowl\/.+)\.md$/u.test(path)
   );
 }

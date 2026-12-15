@@ -75,6 +75,17 @@ test.each([
   put(path, "changed\n");
   expect(selectChecks({ root, base, head: commit() }).full).toBe(true);
 });
+test.each([
+  "packages/vowl/conformance/supplemental/field-contract/README.md",
+  "packages/vowl/conformance/supplemental/owl-mapping/source-v2/README.md",
+])(
+  "a Markdown-only edit to pinned corpus member %s runs full checks",
+  (path) => {
+    const base = commit();
+    put(path, "Reformatted.\n");
+    expect(selectChecks({ root, base, head: commit() }).full).toBe(true);
+  },
+);
 test("renaming source into docs cannot hide the source deletion", () => {
   const base = commit();
   mkdirSync(join(root, "docs"));
