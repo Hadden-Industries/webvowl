@@ -8,6 +8,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -118,7 +119,12 @@ test("bundled coverage requires each path once and a successful repository resul
 });
 
 test("the paired post-build CLI checks the manifest and JSON in each layout", async () => {
-  const scratch = await mkdtemp(join(tmpdir(), "webvowl-json-output-"));
+  // Windows can report tmpdir() as an 8.3 short path, which realpath expands.
+  // The verifier refuses any manifest path that realpath changes, so start
+  // from the canonical directory, as the static-site build probes do.
+  const scratch = await mkdtemp(
+    join(await realpath(tmpdir()), "webvowl-json-output-"),
+  );
   try {
     const root = join(scratch, "vite-output");
     const asset = "data/new_ontology.json";
