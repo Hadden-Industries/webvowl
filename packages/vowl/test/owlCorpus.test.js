@@ -4,12 +4,12 @@ import { assertAdapterRun } from "../conformance/supplemental/owl-mapping/assert
 import {
   loadCorpus,
   readPinned,
-} from "../conformance/supplemental/owl-mapping/source-v2/catalog-npm-layout.mjs";
+} from "../conformance/supplemental/owl-mapping/source-v2/catalog.mjs";
 
 const scope = JSON.parse(
   await readPinned({
-    path: "supplemental/owl-mapping/source-v2/provenance-npm-layout.json",
-    sha256: "ecc7e27a0c0652557fe6d24cb3835046c373daa6ff25301361b37d2d9802996f",
+    path: "supplemental/owl-mapping/source-v2/provenance.json",
+    sha256: "f7ef64d2503a926da770febfa5ab3d6819626011bb3630dc631204824ad42b80",
   }),
 );
 const corpus = await loadCorpus();

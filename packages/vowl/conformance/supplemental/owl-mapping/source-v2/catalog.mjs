@@ -1,12 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
 import { loadCorpus as historicalCorpus } from "../catalog.mjs";
-import { hash, readPinned } from "../support.mjs";
+import { hash, readPinned as readRecordedPath } from "../support.mjs";
+
+const require = createRequire(import.meta.url);
+const historicalCanonicalizePrefix = "packages/vowl/node_modules/canonicalize/";
+
+/**
+ * Read a pinned artifact. The previous scope recorded the canonicalize
+ * package where npm first installed it; npm now hoists that unchanged
+ * library, so find it through Node module resolution. Every read still
+ * requires the recorded SHA-256 and byte length.
+ */
+export async function readPinned(reference) {
+  if (
+    reference.base !== "repository" ||
+    !reference.path.startsWith(historicalCanonicalizePrefix)
+  )
+    return readRecordedPath(reference);
+  const relativePath = reference.path.slice(
+    historicalCanonicalizePrefix.length,
+  );
+  assert(["package.json", "lib/canonicalize.js"].includes(relativePath));
+  const packageRoot = resolve(dirname(require.resolve("canonicalize")), "..");
+  const bytes = await readFile(resolve(packageRoot, relativePath));
+  assert.equal(hash(bytes), reference.sha256, reference.path);
+  if (reference.byteLength !== undefined)
+    assert.equal(bytes.length, reference.byteLength);
+  return bytes;
+}
 
 export const sourceRevisionPin = {
   path: "supplemental/owl-mapping/source-v2/manifest.json",
-  sha256: "694f248513ff09c8fe12834c22673c7518a9ba2eed37e5ba1a5be81b1cbdc666",
+  sha256: "a82e07bab1be7a2c1e4dc3bd1e5b8c30e6a90ba821190c2f6de61954b8534279",
 };
 export async function loadCorpus() {
   const revision = JSON.parse(await readPinned(sourceRevisionPin));
@@ -18,7 +48,9 @@ export async function loadCorpus() {
   for (const vector of revision.vectors) {
     const old = historical.vectors.find(({ id }) => id === vector.id);
     assert(old, vector.id);
-    const reconstructed = structuredClone(vector);
+    // A JSON copy keeps the executing realm's prototypes; structuredClone
+    // can return host-realm objects under Jest and fail deepEqual.
+    const reconstructed = JSON.parse(JSON.stringify(vector));
     reconstructed.root.bytes = old.root.bytes;
     reconstructed.imports.forEach((entry, i) => {
       entry.bytes = old.imports[i].bytes;

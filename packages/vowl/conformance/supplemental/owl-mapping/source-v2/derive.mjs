@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import process from "node:process";
 import { loadCorpus, manifestPins } from "../catalog.mjs";
-import { hash, json, localPin, pin, readPinned } from "../support.mjs";
+import { hash, json, localPin, pin } from "../support.mjs";
+import { readPinned } from "./catalog.mjs";
 
 const previousScope = {
   path: "supplemental/owl-mapping/provenance-index.json",

@@ -3,7 +3,7 @@ import {
   readJson,
   readPinned as readCore,
 } from "../test/independentCorpus.js";
-import { loadCorpus as loadOwl } from "../conformance/supplemental/owl-mapping/source-v2/catalog-npm-layout.mjs";
+import { loadCorpus as loadOwl } from "../conformance/supplemental/owl-mapping/source-v2/catalog.mjs";
 import { readPinned as readOwl } from "../conformance/supplemental/owl-mapping/support.mjs";
 import { loadCorpus as loadMigration } from "../conformance/supplemental/migration/review-cases.mjs";
 

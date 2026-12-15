@@ -30,8 +30,8 @@
   "producerSources": [
     {
       "path": "supplemental/owl-mapping/source-v2/derive.mjs",
-      "sha256": "1534407353aa04c63054a02b7519c6774575e9e10e4634b615e662e84c12181a",
-      "byteLength": 5489
+      "sha256": "d9893145cc2848ee95bc9188f92d61ea8f914beacb50e2cfefafe0dc4076bc05",
+      "byteLength": 5521
     },
     {
       "path": "supplemental/owl-mapping/source-v2/README.md",

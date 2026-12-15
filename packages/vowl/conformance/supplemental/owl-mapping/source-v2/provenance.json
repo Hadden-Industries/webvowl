@@ -6,7 +6,7 @@
   },
   "sourceRevision": {
     "path": "supplemental/owl-mapping/source-v2/manifest.json",
-    "sha256": "694f248513ff09c8fe12834c22673c7518a9ba2eed37e5ba1a5be81b1cbdc666"
+    "sha256": "a82e07bab1be7a2c1e4dc3bd1e5b8c30e6a90ba821190c2f6de61954b8534279"
   },
   "counts": {
     "sourceReplacements": 29,
@@ -19,7 +19,7 @@
   "artifacts": [
     {
       "path": "supplemental/owl-mapping/source-v2/manifest.json",
-      "sha256": "694f248513ff09c8fe12834c22673c7518a9ba2eed37e5ba1a5be81b1cbdc666"
+      "sha256": "a82e07bab1be7a2c1e4dc3bd1e5b8c30e6a90ba821190c2f6de61954b8534279"
     },
     {
       "path": "supplemental/owl-mapping/provenance-index.json",
@@ -27,8 +27,8 @@
     },
     {
       "path": "supplemental/owl-mapping/source-v2/derive.mjs",
-      "sha256": "1534407353aa04c63054a02b7519c6774575e9e10e4634b615e662e84c12181a",
-      "byteLength": 5489
+      "sha256": "d9893145cc2848ee95bc9188f92d61ea8f914beacb50e2cfefafe0dc4076bc05",
+      "byteLength": 5521
     },
     {
       "path": "supplemental/owl-mapping/source-v2/README.md",
@@ -327,8 +327,8 @@
     },
     {
       "path": "supplemental/owl-mapping/source-v2/catalog.mjs",
-      "sha256": "4a7388c1f3b39897ea2b56003b7fc2ccd1e96998e76c34e6b1200009fb5e3ea0",
-      "byteLength": 2461
+      "sha256": "af7a284d90b8bd88bb26295d1d03b70d6555d9913fa5e954ea0b68bc33adaf45",
+      "byteLength": 3861
     },
     {
       "path": "supplemental/owl-mapping/source-v2/verify.mjs",
