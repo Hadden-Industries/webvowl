@@ -284,6 +284,41 @@ function driver({
   };
 }
 
+test("unsigned releases skip only the detached attestation", async (t) => {
+  const request = await fixture(t);
+  const build = await buildStaticSite({
+    ...request,
+    signRelease: false,
+    fixtureOptions: { changeAfterCheck: true },
+  });
+  assert.equal(build.releaseSigned, false);
+  assert.equal(
+    existsSync(join(build.candidateRoot, "release-attestation.jsonl")),
+    false,
+  );
+  const evidence = await readFile(
+    join(build.candidateRoot, "release-evidence.json"),
+  );
+  assert.equal(digest(evidence), build.evidenceSha256);
+  assert.equal(
+    JSON.parse(evidence).releaseManifestSha256,
+    build.manifestSha256,
+  );
+  await assert.rejects(
+    () => buildStaticSite({ ...request, signRelease: "false" }),
+    /boolean/,
+  );
+  await assert.rejects(
+    () =>
+      buildStaticSite({
+        ...request,
+        signRelease: false,
+        fixtureOptions: { fail: true },
+      }),
+    /product check refused/u,
+  );
+});
+
 test("one signed local commit produces the same sealed public bytes in concurrent attempts", async (t) => {
   const request = await fixture(t);
   const [first, second] = await Promise.all([
@@ -291,6 +326,8 @@ test("one signed local commit produces the same sealed public bytes in concurren
     buildStaticSite({ ...request, fixtureOptions: { lateRecipeWrite: true } }),
   ]);
   assert.notEqual(first.candidateRoot, second.candidateRoot);
+  assert.equal(first.releaseSigned, true);
+  assert.ok(existsSync(join(first.candidateRoot, "release-attestation.jsonl")));
   assert.equal(first.manifestSha256, second.manifestSha256);
   const publicFile = (build) => join(build.candidateRoot, "dist", "index.html");
   assert.equal(await readFile(publicFile(first), "utf8"), "selected source");

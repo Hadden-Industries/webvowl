@@ -395,11 +395,15 @@ async function freezeOutput(recipeRoot, publicRoot, declarations, files) {
 
 /**
  * An installed driver runs one site recipe, qualifies its public output, and
- * obtains detached attestation from an issuer outside the recipe process.
+ * optionally obtains detached attestation from an issuer outside the recipe process.
  * The candidate is discoverable only after its complete directory is sealed.
  */
 export async function buildStaticSite(request, { signal } = {}) {
   requireReleaseIdentity(request);
+  const { signRelease = true } = request;
+  if (typeof signRelease !== "boolean") {
+    throw new Error("signRelease must be a boolean.");
+  }
   signal?.throwIfAborted();
   const tooling = await verifyProfile(request.profile);
   const sourceSettings = { ...request.source };
@@ -549,18 +553,21 @@ export async function buildStaticSite(request, { signal } = {}) {
         );
       }
     }
-    const attestation = await driver.attest({
-      manifestPath,
-      evidencePath,
-      manifestSha256,
-      evidenceSha256: digest(evidenceBytes),
-      sourceCommit: source.commit,
-      signal,
-    });
-    if (!(attestation instanceof Uint8Array) || attestation.length === 0) {
-      throw new Error(
-        "The issuer did not supply a detached attestation bundle.",
-      );
+    let attestation;
+    if (signRelease) {
+      attestation = await driver.attest({
+        manifestPath,
+        evidencePath,
+        manifestSha256,
+        evidenceSha256: digest(evidenceBytes),
+        sourceCommit: source.commit,
+        signal,
+      });
+      if (!(attestation instanceof Uint8Array) || attestation.length === 0) {
+        throw new Error(
+          "The issuer did not supply a detached attestation bundle.",
+        );
+      }
     }
     for (const input of source.files) {
       const path = join(sourceRoot, input.path);
@@ -603,13 +610,16 @@ export async function buildStaticSite(request, { signal } = {}) {
         "Candidate bytes changed while product evidence was being prepared.",
       );
     }
-    await writeFile(join(pending, "release-attestation.jsonl"), attestation, {
-      flag: "wx",
-    });
+    if (signRelease) {
+      await writeFile(join(pending, "release-attestation.jsonl"), attestation, {
+        flag: "wx",
+      });
+    }
     signal?.throwIfAborted();
     await rename(pending, candidateRoot);
     sealed = {
       candidateRoot,
+      releaseSigned: signRelease,
       manifestSha256,
       evidenceSha256: digest(evidenceBytes),
       sourceCommit: source.commit,

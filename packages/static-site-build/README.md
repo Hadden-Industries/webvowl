@@ -16,8 +16,11 @@ Invoke those paths directly so the checkout's npm bins cannot change the control
 Give the build a private candidate parent outside the source checkout.
 The profile pins the runtime, native tool files, recipe identity and material inputs.
 
-The driver runs the native recipe through `runRecipe`, checks the verified freeze through `qualify`, and obtains the detached signature through `attest`.
-The shared tool verifies the output inventory and stores the private product receipts alongside the manifest, evidence, and signature.
+The driver runs the native recipe through `runRecipe`, checks the verified freeze through `qualify`, and by default obtains a detached signature through `attest`.
+Set `signRelease` to the JSON boolean `false` in the approved request to omit the detached signature and its tooling.
+The runner still verifies the Git signature, output inventory and product checks and stores private receipts alongside the manifest and evidence.
+For unsigned publication, pass the runner's `evidenceSha256` to the publisher through a trusted channel independent of the candidate.
+The digest identifies the approved bytes but provides no proof of the builder's identity.
 The only public tree is the sealed candidate's `dist/`.
 Keep the candidate available until the packaging and publication consumers have finished.
 
@@ -32,7 +35,7 @@ Set the build request's `source.paths` to cover the selected commit's complete W
   For ZIP qualification, include `util/packageSealedStaticSite.mjs`, `util/writeVerifiedZip.mjs`, and `util/verify_release_zip.py`.
   Include the packager and writer's local imports, including `packages/static-site-build/candidate-files.mjs`.
 
-The production controller supplies the pinned Node, npm, Vite compiler adapter, AWS handoff contract, and independent attestation operation.
+The production controller supplies the pinned Node, npm, Vite compiler adapter, AWS handoff contract, and, for signed releases, an independent attestation operation.
 Pin the source verification inputs in the profile as `git`, `ssh-keygen` and `source-allowed-signers`.
 Their paths must match `source.gitExecutable`, `source.signingProgram` and `source.allowedSignersFile`.
 The runner validates the pins before invoking Git and uses a private copy of the exact approved signer list.
