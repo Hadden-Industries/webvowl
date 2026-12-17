@@ -2,131 +2,142 @@
   "version": 2,
   "skills": {
     "acquire-codebase-knowledge": {
-      "source": "github/awesome-copilot",
+      "commit": "66ba5f9707b703ba5e699f5361e29ec86040b580",
+      "computedHash": "70d25e06e176bd7010562256ecb752f7aaa777d65cec3776c66ccc762847b8f2",
       "ref": "main",
-      "sourceType": "github",
       "skillPath": "skills/acquire-codebase-knowledge/SKILL.md",
-      "computedHash": "70d25e06e176bd7010562256ecb752f7aaa777d65cec3776c66ccc762847b8f2"
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
     },
     "apple-design": {
-      "source": "dickwu/apple-design-skill",
+      "commit": "eb3fb3a0dccdd957c53a48a28c258cd9163d942b",
+      "computedHash": "054e914f07d0c3fbb9a0d02fdfb0672780b0384c5fee19643d96ab1aa45edb51",
       "ref": "main",
-      "sourceType": "github",
       "skillPath": "SKILL.md",
-      "computedHash": "bdf7ebe3c47e7512f7a07cee7ea4c9eebf153ad9425f90c0a9f6cb0c859247ca"
+      "source": "dickwu/apple-design-skill",
+      "sourceType": "github"
     },
     "brooks-audit": {
-      "source": "hyhmrright/brooks-lint",
-      "sourceType": "github",
+      "commit": "ec95cc745a0c9540f8f50d372e466fc42b19a8a6",
+      "computedHash": "3d7ad8c9d172725a9bf1b4b8f5f2994dd5cc344788d8587f6e611e88cee6743d",
       "skillPath": "skills/brooks-audit/SKILL.md",
-      "computedHash": "cb09f1c1ab4ec046182cb05b183abe07fa1971adb054552c9380d88447bf92fa"
+      "source": "hyhmrright/brooks-lint",
+      "sourceType": "github"
     },
     "brooks-review": {
-      "source": "hyhmrright/brooks-lint",
-      "sourceType": "github",
+      "commit": "ec95cc745a0c9540f8f50d372e466fc42b19a8a6",
+      "computedHash": "47af0fda842e3fd3aef4f4784d6c6bd23131c9c296085879b6d97c3ddb23c48d",
       "skillPath": "skills/brooks-review/SKILL.md",
-      "computedHash": "b26f8188795cbf4d3ae4d1b506a1ec8c39eb561cfcb38bf79e3e18f2cce81099"
+      "source": "hyhmrright/brooks-lint",
+      "sourceType": "github"
     },
     "codebase-design": {
-      "source": "mattpocock/skills",
+      "commit": "61703f8f71d668e40369940cc95e0d758d02e67b",
+      "computedHash": "d40f025dc1b0f2020663260f38f2bcb8d6ed3523afb11e5fda624b01238677e8",
       "ref": "main",
-      "sourceType": "github",
       "skillPath": "skills/engineering/codebase-design/SKILL.md",
-      "computedHash": "d40f025dc1b0f2020663260f38f2bcb8d6ed3523afb11e5fda624b01238677e8"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "diagnosing-bugs": {
-      "source": "mattpocock/skills",
+      "commit": "61703f8f71d668e40369940cc95e0d758d02e67b",
+      "computedHash": "87c78ae966e591f9ceb177789cc5cc9de69277cd26679ffd36ca5300f430d513",
       "ref": "main",
-      "sourceType": "github",
       "skillPath": "skills/engineering/diagnosing-bugs/SKILL.md",
-      "computedHash": "87c78ae966e591f9ceb177789cc5cc9de69277cd26679ffd36ca5300f430d513"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "grilling": {
-      "source": "mattpocock/skills",
+      "commit": "61703f8f71d668e40369940cc95e0d758d02e67b",
+      "computedHash": "d5a97de4772ce8bd340be2870235fe94a0c97ec19cfb33f1d9459d59a9dbbd40",
       "ref": "main",
-      "sourceType": "github",
       "skillPath": "skills/productivity/grilling/SKILL.md",
-      "computedHash": "485451958784497cd4c4dbea13cb5bbb579da58fac0d0e45f3bcb310fab68ac7"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "improve-codebase-architecture": {
-      "source": "mattpocock/skills",
+      "commit": "61703f8f71d668e40369940cc95e0d758d02e67b",
+      "computedHash": "ba3c687d1f7e318ce14494332edac52d2ee8acc79ed5026b2772ee2fbc4212d3",
       "ref": "main",
-      "sourceType": "github",
       "skillPath": "skills/engineering/improve-codebase-architecture/SKILL.md",
-      "computedHash": "f0820b18426a7d9a6c823a890988ba0ac70bf0fd596d30d7ef07c88558728c23"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "writing-for-agents": {
-      "source": "mattpocock/skills",
+      "commit": "61703f8f71d668e40369940cc95e0d758d02e67b",
+      "computedHash": "e79a2476b2417b228922453478d9505a6b9af19f3a412e560728ce62ed3555ca",
       "ref": "main",
-      "sourceType": "github",
       "skillPath": "skills/productivity/writing-for-agents/SKILL.md",
-      "computedHash": "e79a2476b2417b228922453478d9505a6b9af19f3a412e560728ce62ed3555ca"
-    },
-    "defining-concepts": {
-      "source": "Hadden-Industries/agent-skills",
-      "ref": "main",
-      "sourceType": "github",
-      "skillPath": "skills/defining-concepts/SKILL.md",
-      "computedHash": "6e0366270be7e20496be5d9925fc1313a0035809a8cdd58fbf9c369ab736b975"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "find-animation-opportunities": {
-      "source": "emilkowalski/skills",
+      "commit": "ea0f5d899893ac08b4ca2e6d7742366844f86882",
+      "computedHash": "0228c6280d442bb76e7c7cd6bfe294cee853f163376261825cb4c51c70081fe5",
       "ref": "main",
-      "sourceType": "github",
       "skillPath": "skills/find-animation-opportunities/SKILL.md",
-      "computedHash": "6912a27a684feba9dd220349940d8a44e0d7b720cab71042f268a7ed93bf4bab"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "improve-animations": {
-      "source": "emilkowalski/skills",
+      "commit": "ea0f5d899893ac08b4ca2e6d7742366844f86882",
+      "computedHash": "3a6263db7692f53f1718bc95e68cedbcd11dabf0f74aca07da1031d5ea204a93",
       "ref": "main",
-      "sourceType": "github",
       "skillPath": "skills/improve-animations/SKILL.md",
-      "computedHash": "197db8a2e4a2f009ad5aeef57fb9aafbec83f9023bfff269a4bf5ede1106584a"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "review-animations": {
-      "source": "emilkowalski/skills",
+      "commit": "ea0f5d899893ac08b4ca2e6d7742366844f86882",
+      "computedHash": "8215466a2b0eda64c03974209488d6e084623e7e867d59180f63cc4f0f794338",
       "ref": "main",
-      "sourceType": "github",
       "skillPath": "skills/review-animations/SKILL.md",
-      "computedHash": "7d23a794b6cb0191a68485b87d546adc9bb5ea93aa4168b299e2fefeea940790"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "logic-diff": {
-      "source": "hyhmrright/logic-lens",
-      "sourceType": "github",
+      "commit": "0dd91c811f4d7d4f67ecaf20a25ff130f3093057",
+      "computedHash": "a0f6c18b29c8930376ebc4c2fd6ccab72f882023dde5b58420a967dd6f44802b",
       "skillPath": "skills/logic-diff/SKILL.md",
-      "computedHash": "a0f6c18b29c8930376ebc4c2fd6ccab72f882023dde5b58420a967dd6f44802b"
+      "source": "hyhmrright/logic-lens",
+      "sourceType": "github"
     },
     "logic-explain": {
-      "source": "hyhmrright/logic-lens",
-      "sourceType": "github",
+      "commit": "0dd91c811f4d7d4f67ecaf20a25ff130f3093057",
+      "computedHash": "43383df3a87d4872f78b320223e04671d991b675aaa92034a1dc1e9507b034e3",
       "skillPath": "skills/logic-explain/SKILL.md",
-      "computedHash": "43383df3a87d4872f78b320223e04671d991b675aaa92034a1dc1e9507b034e3"
+      "source": "hyhmrright/logic-lens",
+      "sourceType": "github"
     },
     "logic-locate": {
-      "source": "hyhmrright/logic-lens",
-      "sourceType": "github",
+      "commit": "0dd91c811f4d7d4f67ecaf20a25ff130f3093057",
+      "computedHash": "11cc5f3d2670e57c66549e56f35b2b8c9345044823908fe67f71f06ec42dd951",
       "skillPath": "skills/logic-locate/SKILL.md",
-      "computedHash": "11cc5f3d2670e57c66549e56f35b2b8c9345044823908fe67f71f06ec42dd951"
+      "source": "hyhmrright/logic-lens",
+      "sourceType": "github"
     },
     "logic-review": {
-      "source": "hyhmrright/logic-lens",
-      "sourceType": "github",
+      "commit": "0dd91c811f4d7d4f67ecaf20a25ff130f3093057",
+      "computedHash": "556336ec2f7bc9c12e041afb300d672e01d3154e01219d9a5c1723403bb1126f",
       "skillPath": "skills/logic-review/SKILL.md",
-      "computedHash": "556336ec2f7bc9c12e041afb300d672e01d3154e01219d9a5c1723403bb1126f"
+      "source": "hyhmrright/logic-lens",
+      "sourceType": "github"
     },
     "modern-web-guidance": {
-      "source": "GoogleChrome/modern-web-guidance",
+      "commit": "f86bda736bdb4cf7391e097b74adb0c2c8b700d0",
+      "computedHash": "cea4e1fd92b904de76fde0c8509b57ee371872d132aedcf67ba343579371d5f9",
       "ref": "main",
-      "sourceType": "github",
       "skillPath": "skills/modern-web-guidance/SKILL.md",
-      "computedHash": "9e69ce00dc314b64f6664031b70295ea46c7de93ac682c624808df6e48e08b66"
+      "source": "GoogleChrome/modern-web-guidance",
+      "sourceType": "github"
     },
     "ui-craft": {
-      "source": "educlopez/ui-craft",
+      "commit": "7899ade2076bb3e2adbfc6be051f1f55c4ab6987",
+      "computedHash": "77d2028bd1944d77e539914a3f01871fe361f1fc04f6ce1f053b1123d1ceb58a",
       "ref": "main",
-      "sourceType": "github",
       "skillPath": "skills/ui-craft/SKILL.md",
-      "computedHash": "77d2028bd1944d77e539914a3f01871fe361f1fc04f6ce1f053b1123d1ceb58a"
+      "source": "educlopez/ui-craft",
+      "sourceType": "github"
     }
   }
 }
