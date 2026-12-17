@@ -392,24 +392,48 @@ test("unsigned candidates refuse attestations left by qualification", async (t) 
   assert.deepEqual(await readdir(request.candidateParent), []);
 });
 
-function useTemp(t, path) {
-  const saved = process.env.TEMP;
-  process.env.TEMP = path;
-  t.after(() => {
-    if (saved === undefined) delete process.env.TEMP;
-    else process.env.TEMP = saved;
-  });
+function useTemp(t, path, names = ["TEMP"]) {
+  for (const name of names) {
+    const saved = process.env[name];
+    process.env[name] = path;
+    t.after(() => {
+      if (saved === undefined) delete process.env[name];
+      else process.env[name] = saved;
+    });
+  }
 }
+
+function zipProbeRoots(root) {
+  // Aim for 139 and 140 characters, keeping both paths below the fixture root.
+  const padding = "x".repeat(Math.max(1, 138 - root.length));
+  return [join(root, padding), join(root, padding + "x")];
+}
+
+test("ZIP probe roots stay distinct at the old padding boundary", () => {
+  for (const length of [137, 138, 139, 150]) {
+    const root = "a".repeat(length);
+    const [temp, candidate] = zipProbeRoots(root);
+    assert.equal(dirname(temp), root);
+    assert.equal(dirname(candidate), root);
+    assert.notEqual(temp, root);
+    assert.equal(candidate.length, temp.length + 1);
+  }
+});
 
 test(
   "Windows keeps the native ZIP path below MAX_PATH for similar roots",
   { skip: process.platform !== "win32" },
   async (t) => {
     const request = await fixture(t);
-    const parentOfLength = (n) =>
-      join(request.fixtureRoot, "x".repeat(n - request.fixtureRoot.length - 1));
-    const temp = parentOfLength(139);
-    const candidateParent = parentOfLength(140);
+    const [temp, candidateParent] = zipProbeRoots(request.fixtureRoot);
+    const zipName = ".webvowl-00000000-0000-0000-0000-000000000000.zip.pending";
+    if (
+      join(temp, ".ssb-" + "x".repeat(16), "private", zipName).length >= 260
+    ) {
+      return t.skip(
+        "Fixture root leaves no room for a native ZIP path below MAX_PATH.",
+      );
+    }
     await mkdir(temp);
     await mkdir(candidateParent);
     useTemp(t, temp);
@@ -420,11 +444,23 @@ test(
       fixtureOptions: { recordScratch },
     });
     const [, privateRoot] = JSON.parse(await readFile(recordScratch, "utf8"));
-    const zip = join(
-      privateRoot,
-      ".webvowl-00000000-0000-0000-0000-000000000000.zip.pending",
-    );
+    const zip = join(privateRoot, zipName);
     assert.ok(zip.length < 260, zip);
+  },
+);
+
+test(
+  "Windows verifies signed source when all temporary paths are stale",
+  { skip: process.platform !== "win32" },
+  async (t) => {
+    const request = await fixture(t);
+    const missing = join(request.fixtureRoot, "missing");
+    const names = ["TEMP", "TMP", "TMPDIR"];
+    useTemp(t, missing, names);
+    const result = await buildStaticSite(request);
+    assert.equal(result.sourceCommit, request.source.commit);
+    for (const name of names) assert.equal(process.env[name], missing);
+    assert.equal(existsSync(missing), false);
   },
 );
 

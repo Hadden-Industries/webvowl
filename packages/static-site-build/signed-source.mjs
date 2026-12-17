@@ -17,25 +17,27 @@ const execFileAsync = promisify(execFile);
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const sha256Fingerprint = /^SHA256:[A-Za-z0-9+/]{43}$/u;
 const maxTreeEntryBytes = 4096;
-const hostVariables = new Set([
-  "SYSTEMROOT",
-  "WINDIR",
-  "TMP",
-  "TEMP",
-  "TMPDIR",
-]);
+const hostVariables = new Set(["SYSTEMROOT", "WINDIR"]);
+const tempVariables = new Set(["TMP", "TEMP", "TMPDIR"]);
 // Win32-OpenSSH's native startup uses ProgramData even for local -Y verification.
 if (process.platform === "win32") hostVariables.add("PROGRAMDATA");
 const emptySelection = { children: new Map(), selected: false };
 
-function gitEnvironment() {
+function gitEnvironment(privateRoot) {
   const host = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) =>
-      hostVariables.has(name.toUpperCase()),
-    ),
+    Object.entries(process.env).filter(([name]) => {
+      const key = name.toUpperCase();
+      return hostVariables.has(key) || (!privateRoot && tempVariables.has(key));
+    }),
   );
   return {
     ...host,
+    // Git and its SSH verifier must share the build's usable scratch directory.
+    ...(privateRoot && {
+      TMPDIR: privateRoot,
+      TMP: privateRoot,
+      TEMP: privateRoot,
+    }),
     LC_ALL: "C",
     GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
@@ -426,10 +428,12 @@ export async function materializeSignedSource(
     sourceSigners,
   },
   destination,
+  privateRoot,
 ) {
   for (const [label, path] of Object.entries({
     repository,
     destination,
+    ...(privateRoot !== undefined && { privateRoot }),
     gitExecutable,
     allowedSignersFile,
     signingProgram,
@@ -467,7 +471,7 @@ export async function materializeSignedSource(
   }
   const options = {
     cwd: destination,
-    env: gitEnvironment(),
+    env: gitEnvironment(privateRoot),
     windowsHide: true,
   };
   const git = async (args) =>

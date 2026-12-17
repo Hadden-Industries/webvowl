@@ -540,6 +540,7 @@ export async function buildStaticSite(input, { signal } = {}) {
     const source = await materializeSignedSource(
       { ...sourceSettings, allowedSignersFile },
       sourceRoot,
+      privateRoot,
     );
     const buildInputsSha256 = digest(
       documentBytes({
