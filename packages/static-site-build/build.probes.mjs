@@ -3,6 +3,8 @@ import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import {
   mkdir,
   mkdtemp,
@@ -160,6 +162,9 @@ import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export function createDriver(request) {
+  if (request.signRelease === false) {
+    assert.ok(!request.profile.inputs.some(({id}) => id.startsWith("release-attestor")));
+  }
   return (${driver.toString()})(request.fixtureOptions);
 }
 `;
@@ -213,6 +218,7 @@ export function createDriver(request) {
 }
 
 function driver({
+  unexpectedAttestation = false,
   recordScratch,
   fail = false,
   changeAfterCheck = false,
@@ -253,6 +259,12 @@ function driver({
       manifestSha256,
     }) {
       if (fail) throw new Error("Independent product check refused.");
+      if (unexpectedAttestation) {
+        await writeFile(
+          join(dirname(manifestPath), "release-attestation.jsonl"),
+          "unexpected",
+        );
+      }
       assert.notEqual(frozenRoot, publicRoot);
       assert.equal(digest(await readFile(manifestPath)), manifestSha256);
       assert.equal(
@@ -325,6 +337,144 @@ test(
         assert.equal(existsSync(dirname(path)), false);
       }
       assert.equal((await readdir(candidateParent)).length, 1);
+    }
+  },
+);
+
+test("unsigned requests ignore detached tooling without changing the caller profile", async (t) => {
+  const request = await fixture(t);
+  const base = await buildStaticSite({ ...request, signRelease: false });
+  const inputs = [
+    ...request.profile.inputs,
+    ...["release-attestor", "release-attestor-settings"].map((id) => ({
+      id,
+      path: join(request.fixtureRoot, id),
+      sha256: digest("missing"),
+    })),
+  ];
+  const profile = { ...request.profile, inputs };
+  const build = await buildStaticSite({
+    ...request,
+    profile,
+    signRelease: false,
+  });
+  assert.equal(build.evidenceSha256, base.evidenceSha256);
+  assert.equal(profile.inputs.length, request.profile.inputs.length + 2);
+  await assert.rejects(
+    () => buildStaticSite({ ...request, profile }),
+    /ENOENT/,
+  );
+  await assert.rejects(
+    () =>
+      buildStaticSite({
+        ...request,
+        signRelease: false,
+        profile: {
+          ...profile,
+          inputs: inputs.filter(({ id }) => id !== "ssh-keygen"),
+        },
+      }),
+    /ssh-keygen/,
+  );
+});
+
+test("unsigned candidates refuse attestations left by qualification", async (t) => {
+  const request = await fixture(t);
+  await assert.rejects(
+    () =>
+      buildStaticSite({
+        ...request,
+        signRelease: false,
+        fixtureOptions: { unexpectedAttestation: true },
+      }),
+    /attestation/i,
+  );
+  assert.deepEqual(await readdir(request.candidateParent), []);
+});
+
+function useTemp(t, path) {
+  const saved = process.env.TEMP;
+  process.env.TEMP = path;
+  t.after(() => {
+    if (saved === undefined) delete process.env.TEMP;
+    else process.env.TEMP = saved;
+  });
+}
+
+test(
+  "Windows keeps the native ZIP path below MAX_PATH for similar roots",
+  { skip: process.platform !== "win32" },
+  async (t) => {
+    const request = await fixture(t);
+    const parentOfLength = (n) =>
+      join(request.fixtureRoot, "x".repeat(n - request.fixtureRoot.length - 1));
+    const temp = parentOfLength(139);
+    const candidateParent = parentOfLength(140);
+    await mkdir(temp);
+    await mkdir(candidateParent);
+    useTemp(t, temp);
+    const recordScratch = join(request.fixtureRoot, "scratch");
+    await buildStaticSite({
+      ...request,
+      candidateParent,
+      fixtureOptions: { recordScratch },
+    });
+    const [, privateRoot] = JSON.parse(await readFile(recordScratch, "utf8"));
+    const zip = join(
+      privateRoot,
+      ".webvowl-00000000-0000-0000-0000-000000000000.zip.pending",
+    );
+    assert.ok(zip.length < 260, zip);
+  },
+);
+
+test(
+  "Windows falls back to local scratch for a stale TEMP",
+  { skip: process.platform !== "win32" },
+  async (t) => {
+    const request = await fixture(t);
+    useTemp(t, join(request.fixtureRoot, "missing"));
+    const recordScratch = join(request.fixtureRoot, "scratch");
+    await buildStaticSite({ ...request, fixtureOptions: { recordScratch } });
+    const [, privateRoot] = JSON.parse(await readFile(recordScratch, "utf8"));
+    assert.equal(dirname(dirname(privateRoot)), request.candidateParent);
+  },
+);
+
+test(
+  "Windows reports only retained directories after cleanup failures",
+  { skip: process.platform !== "win32" },
+  async (t) => {
+    const request = await fixture(t);
+    useTemp(t, request.fixtureRoot);
+    const remove = fsPromises.rm;
+    const locked = new Set();
+    const mock = t.mock.method(fsPromises, "rm", async (path, options) => {
+      if (locked.has(dirname(path)))
+        throw Object.assign(new Error("locked"), { code: "EBUSY" });
+      return remove(path, options);
+    });
+    syncBuiltinESMExports();
+    try {
+      for (const roots of [
+        [request.fixtureRoot],
+        [request.candidateParent],
+        [request.fixtureRoot, request.candidateParent],
+      ]) {
+        locked.clear();
+        roots.forEach((root) => locked.add(root));
+        const result = await buildStaticSite(request);
+        assert.ok(existsSync(result.scratchCleanupPending));
+        assert.deepEqual(
+          result.scratchCleanupPaths.map(dirname).sort(),
+          roots.sort(),
+        );
+        for (const path of result.scratchCleanupPaths)
+          assert.ok(existsSync(path));
+      }
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
     }
   },
 );

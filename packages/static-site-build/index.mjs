@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import {
   copyFile,
@@ -286,14 +286,54 @@ async function productChecks(driver, build, required) {
   };
 }
 
-async function createAttempt(parent, cleanup) {
+async function createAttempt(parent, attempts) {
   // Node's Windows mkdtemp can fail on a long absolute prefix. Exclusive
   // mkdir supports extended paths and refuses an existing directory.
-  const attempt = join(parent, `.static-site-build-${randomUUID()}`);
+  const attempt = join(parent, `.ssb-${randomBytes(12).toString("base64url")}`);
   await mkdir(attempt, { mode: 0o700 });
   const identity = await regularPath(attempt, { directory: true });
-  cleanup.defer(() => removeAttempt(parent, attempt, identity));
+  attempts.push({ parent, attempt, identity });
   return attempt;
+}
+
+async function windowsScratch(parent, protectedLocations, attempts) {
+  const unavailable = new Set([
+    "ENOENT",
+    "ENOTDIR",
+    "EACCES",
+    "EPERM",
+    "EROFS",
+    "ENAMETOOLONG",
+  ]);
+  const temp = await realpath(tmpdir()).catch((error) => {
+    if (!unavailable.has(error.code)) throw error;
+    return undefined;
+  });
+  if (
+    !temp ||
+    temp.length >= parent.length ||
+    [...protectedLocations].some((location) => enclosedBy(location, temp))
+  ) {
+    return undefined;
+  }
+  try {
+    return await createAttempt(temp, attempts);
+  } catch (error) {
+    if (error.syscall !== "mkdir" || !unavailable.has(error.code)) throw error;
+    return undefined;
+  }
+}
+
+async function cleanupAttempts(attempts) {
+  const failures = [];
+  for (const { parent, attempt, identity } of attempts.toReversed()) {
+    try {
+      await removeAttempt(parent, attempt, identity);
+    } catch (error) {
+      failures.push({ path: attempt, error });
+    }
+  }
+  return failures;
 }
 
 async function removeAttempt(parent, attempt, identity) {
@@ -408,13 +448,25 @@ async function freezeOutput(recipeRoot, publicRoot, declarations, files) {
  * optionally obtains detached attestation from an issuer outside the recipe process.
  * The candidate is discoverable only after its complete directory is sealed.
  */
-export async function buildStaticSite(request, { signal } = {}) {
-  requireReleaseIdentity(request);
-  const { signRelease = true } = request;
+export async function buildStaticSite(input, { signal } = {}) {
+  requireReleaseIdentity(input);
+  const { signRelease = true } = input;
   if (typeof signRelease !== "boolean") {
     throw new Error("signRelease must be a boolean.");
   }
   signal?.throwIfAborted();
+  const request = signRelease
+    ? input
+    : {
+        ...input,
+        profile: {
+          ...input.profile,
+          inputs: input.profile.inputs.filter(
+            ({ id }) =>
+              id !== "release-attestor" && id !== "release-attestor-settings",
+          ),
+        },
+      };
   const tooling = await verifyProfile(request.profile);
   const sourceSettings = { ...request.source };
   for (const [id, field] of [
@@ -452,25 +504,20 @@ export async function buildStaticSite(request, { signal } = {}) {
   const schemas = await verifyContract(request.contract);
   const driver = await loadDriver({ ...request, source: sourceSettings });
   const runnerSha256 = await runnerDigest();
-  const cleanup = new AsyncDisposableStack();
-  const attempt = await createAttempt(parent, cleanup);
+  const attempts = [];
+  const attempt = await createAttempt(parent, attempts);
   const pending = join(attempt, "candidate");
   const publicRoot = join(pending, "dist");
   const candidateRoot = join(parent, `candidate-${randomUUID()}`);
   let sealed;
-  let scratch = attempt;
   try {
     // Keep the final rename on the destination volume. Native Windows tools
     // can still misresolve imports at MAX_PATH even with long paths enabled.
-    if (process.platform === "win32") {
-      const temp = await realpath(tmpdir());
-      if (
-        temp.length < parent.length &&
-        ![...protectedLocations].some((location) => enclosedBy(location, temp))
-      ) {
-        scratch = await createAttempt(temp, cleanup);
-      }
-    }
+    const scratch =
+      process.platform === "win32"
+        ? ((await windowsScratch(parent, protectedLocations, attempts)) ??
+          attempt)
+        : attempt;
     const sourceRoot = join(scratch, "source");
     const privateRoot = join(scratch, "private");
     const recipeRoot = join(scratch, "recipe-output");
@@ -632,10 +679,20 @@ export async function buildStaticSite(request, { signal } = {}) {
         "Candidate bytes changed while product evidence was being prepared.",
       );
     }
+    const attestationPath = join(pending, "release-attestation.jsonl");
     if (signRelease) {
-      await writeFile(join(pending, "release-attestation.jsonl"), attestation, {
+      await writeFile(attestationPath, attestation, {
         flag: "wx",
       });
+    } else {
+      const unexpected = await lstat(attestationPath).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      if (unexpected) {
+        throw new Error(
+          "An unsigned candidate cannot contain a release attestation.",
+        );
+      }
     }
     signal?.throwIfAborted();
     await rename(pending, candidateRoot);
@@ -647,24 +704,23 @@ export async function buildStaticSite(request, { signal } = {}) {
       sourceCommit: source.commit,
     };
   } catch (error) {
-    try {
-      await cleanup.disposeAsync();
-    } catch (cleanup) {
+    const failures = await cleanupAttempts(attempts);
+    if (failures.length) {
       throw new AggregateError(
-        [error, cleanup],
-        "Build failed and its attempt remains for cleanup.",
-        { cause: cleanup },
+        [error, ...failures.map((entry) => entry.error)],
+        `Build failed and cleanup remains pending at ${failures.map((entry) => entry.path).join(", ")}`,
+        { cause: error },
       );
     }
     throw error;
   }
-  try {
-    await cleanup.disposeAsync();
-  } catch {
+  const failures = await cleanupAttempts(attempts);
+  if (failures.length) {
+    const paths = failures.map((entry) => entry.path);
     return {
       ...sealed,
-      scratchCleanupPending: attempt,
-      recipeScratch: scratch,
+      scratchCleanupPending: paths[0],
+      scratchCleanupPaths: paths,
     };
   }
   return sealed;
