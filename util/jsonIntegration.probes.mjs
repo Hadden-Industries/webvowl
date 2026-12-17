@@ -226,3 +226,44 @@ test("the paired post-build CLI checks the manifest and JSON in each layout", as
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+test("repository CLI adapter binds root and package scripts select explicit all-file writes", async () => {
+  const manifest = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+  );
+  assert.equal(manifest.scripts["format:json:check"], undefined);
+  assert.equal(
+    manifest.scripts["check:json"],
+    "node util/runRepositoryJsonQuality.mjs check",
+  );
+  assert.equal(
+    manifest.scripts["format:json"],
+    "node util/runRepositoryJsonQuality.mjs format --write --all",
+  );
+  assert.equal(
+    manifest.scripts["normalize:json"],
+    "node util/runRepositoryJsonQuality.mjs normalize --write --all",
+  );
+  for (const pattern of [
+    ".git/**",
+    "**/node_modules/**",
+    ".venv/**",
+    ".ruff_cache/**",
+    "**/__pycache__/**",
+    ".agent-tools/**",
+    ".agents/skills/**",
+    ".claude/skills/**",
+    ".sdlc/**",
+  ]) {
+    assert.ok(policy.exclude.includes(pattern), pattern);
+  }
+  await assert.rejects(
+    runNode(process.execPath, [
+      "util/runRepositoryJsonQuality.mjs",
+      "check",
+      "--root",
+      tmpdir(),
+    ]),
+    (error) => error.code === 2,
+  );
+});

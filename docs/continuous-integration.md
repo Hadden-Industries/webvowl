@@ -112,9 +112,9 @@ Expected-negative fixtures retain their byte identities and exact diagnostics.
 Canonical JSON follows its producer's compact presentation, while protected bundles, archives, evidence, deployment outputs, and npm locks are repaired through their owners.
 The two narrowly exempted NFC fixtures retain six exact strings, including five values scoped to one identified JSONL record.
 
-`npm run format:json:check` runs the same complete read-only check as `npm run check:json`.
-`npm run format:json` and `npm run normalize:json` pass `--write`.
-Put literal paths after `-- --`, and supply at least one writable path for normalization.
+`npm run check:json` runs the complete read-only repository check.
+`npm run format:json` and `npm run normalize:json` pass `--write --all`.
+Put literal paths after `-- --`, or invoke `npx json-quality` directly for named file repairs.
 Use `npm run check:json -- --max-source-bytes 67108864` to select a per-source admission ceiling for a check.
 `--no-capacity-limits` removes admission ceilings for that invocation.
 Runtime controls such as the configured check deadline still apply.
