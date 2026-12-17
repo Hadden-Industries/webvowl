@@ -213,6 +213,7 @@ export function createDriver(request) {
 }
 
 function driver({
+  recordScratch,
   fail = false,
   changeAfterCheck = false,
   lateRecipeWrite = false,
@@ -222,6 +223,12 @@ function driver({
   let publicRoot;
   return {
     async runRecipe(job) {
+      if (recordScratch) {
+        await writeFile(
+          recordScratch,
+          JSON.stringify([job.sourceRoot, job.privateRoot, job.publicRoot]),
+        );
+      }
       publicRoot = job.publicRoot;
       const source = await readFile(join(job.sourceRoot, "index.html"));
       await writeFile(join(job.publicRoot, "index.html"), source);
@@ -283,6 +290,44 @@ function driver({
     },
   };
 }
+
+test(
+  "Windows isolates native scratch from long candidate paths",
+  { skip: process.platform !== "win32" },
+  async (t) => {
+    const request = await fixture(t);
+    const candidateParent = join(
+      request.candidateParent,
+      "deep".repeat(32),
+      "path".repeat(32),
+    );
+    await mkdir(candidateParent, { recursive: true });
+    assert.ok(candidateParent.length > 260);
+    for (const fail of [false, true]) {
+      const recordScratch = join(request.fixtureRoot, "observed-" + fail);
+      const build = buildStaticSite({
+        ...request,
+        candidateParent,
+        fixtureOptions: { recordScratch, fail },
+      });
+      if (fail) {
+        await assert.rejects(build, /product check refused/u);
+      } else {
+        const { candidateRoot } = await build;
+        assert.equal(dirname(candidateRoot), candidateParent);
+        assert.equal(
+          await readFile(join(candidateRoot, "dist", "index.html"), "utf8"),
+          "selected source",
+        );
+      }
+      for (const path of JSON.parse(await readFile(recordScratch, "utf8"))) {
+        assert.equal(dirname(dirname(path)), await realpath(tmpdir()));
+        assert.equal(existsSync(dirname(path)), false);
+      }
+      assert.equal((await readdir(candidateParent)).length, 1);
+    }
+  },
+);
 
 test("unsigned releases skip only the detached attestation", async (t) => {
   const request = await fixture(t);

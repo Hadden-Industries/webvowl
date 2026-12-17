@@ -6,13 +6,13 @@ import {
   copyFile,
   lstat,
   mkdir,
-  mkdtemp,
   readFile,
   realpath,
   rename,
   rm,
   writeFile,
 } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
@@ -286,6 +286,16 @@ async function productChecks(driver, build, required) {
   };
 }
 
+async function createAttempt(parent, cleanup) {
+  // Node's Windows mkdtemp can fail on a long absolute prefix. Exclusive
+  // mkdir supports extended paths and refuses an existing directory.
+  const attempt = join(parent, `.static-site-build-${randomUUID()}`);
+  await mkdir(attempt, { mode: 0o700 });
+  const identity = await regularPath(attempt, { directory: true });
+  cleanup.defer(() => removeAttempt(parent, attempt, identity));
+  return attempt;
+}
+
 async function removeAttempt(parent, attempt, identity) {
   if (!enclosedBy(parent, attempt) || attempt === parent) {
     throw new Error("The attempt directory is outside its owned parent.");
@@ -442,16 +452,28 @@ export async function buildStaticSite(request, { signal } = {}) {
   const schemas = await verifyContract(request.contract);
   const driver = await loadDriver({ ...request, source: sourceSettings });
   const runnerSha256 = await runnerDigest();
-  const attempt = await mkdtemp(join(parent, ".static-site-build-"));
-  const identity = await regularPath(attempt, { directory: true });
-  const sourceRoot = join(attempt, "source");
-  const privateRoot = join(attempt, "private");
+  const cleanup = new AsyncDisposableStack();
+  const attempt = await createAttempt(parent, cleanup);
   const pending = join(attempt, "candidate");
-  const recipeRoot = join(attempt, "recipe-output");
   const publicRoot = join(pending, "dist");
   const candidateRoot = join(parent, `candidate-${randomUUID()}`);
   let sealed;
+  let scratch = attempt;
   try {
+    // Keep the final rename on the destination volume. Native Windows tools
+    // can still misresolve imports at MAX_PATH even with long paths enabled.
+    if (process.platform === "win32") {
+      const temp = await realpath(tmpdir());
+      if (
+        temp.length < parent.length &&
+        ![...protectedLocations].some((location) => enclosedBy(location, temp))
+      ) {
+        scratch = await createAttempt(temp, cleanup);
+      }
+    }
+    const sourceRoot = join(scratch, "source");
+    const privateRoot = join(scratch, "private");
+    const recipeRoot = join(scratch, "recipe-output");
     await mkdir(sourceRoot);
     await mkdir(privateRoot);
     await mkdir(recipeRoot);
@@ -626,7 +648,7 @@ export async function buildStaticSite(request, { signal } = {}) {
     };
   } catch (error) {
     try {
-      await removeAttempt(parent, attempt, identity);
+      await cleanup.disposeAsync();
     } catch (cleanup) {
       throw new AggregateError(
         [error, cleanup],
@@ -637,9 +659,13 @@ export async function buildStaticSite(request, { signal } = {}) {
     throw error;
   }
   try {
-    await removeAttempt(parent, attempt, identity);
+    await cleanup.disposeAsync();
   } catch {
-    return { ...sealed, scratchCleanupPending: attempt };
+    return {
+      ...sealed,
+      scratchCleanupPending: attempt,
+      recipeScratch: scratch,
+    };
   }
   return sealed;
 }
