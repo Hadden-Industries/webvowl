@@ -1,5 +1,5 @@
 import { canonicalJsonText } from "vowl/json";
-import { isIri } from "@hyperjump/uri";
+import { isIri } from "vowl/iri";
 
 const encoder = new TextEncoder();
 // SHA-256 is a pure function of the exact preimage. Reuse only bounded textual

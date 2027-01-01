@@ -1,5 +1,5 @@
 import Ajv2020 from "ajv/dist/2020.js";
-import { isIri } from "@hyperjump/uri";
+import { isIri } from "./iri.js";
 import { normalizeLanguageTag } from "./languageTag.js";
 import { at, fail } from "./errors.js";
 import { resolveDescriptor, schemaFor } from "./modelContract.js";

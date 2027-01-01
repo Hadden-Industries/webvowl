@@ -1,4 +1,4 @@
-import { isIri } from "@hyperjump/uri";
+import { isIri } from "../iri.js";
 import { at, fail } from "../errors.js";
 import { compareBytes, jsonBytes } from "../canonicalJson.js";
 import { profiles, migrationDialect as dialect } from "../profiles.js";

@@ -1,7 +1,7 @@
 import { OWLDocumentFormats } from "owlapi/formats";
 import { OWLOntologyLoaderConfiguration } from "owlapi/model";
 import { namespaces, profiles, migrationDialect as LEGACY_DIALECT } from "vowl";
-import { isIri } from "@hyperjump/uri";
+import { isIri } from "vowl/iri";
 import "../../css/canonicalMergeDialog.css";
 import { assertCanonicalInputTextByteLimit } from "../controller/canonicalInputByteLimit.js";
 import { requestCanonicalCreation } from "./canonicalCreationDialog.js";

@@ -1,4 +1,4 @@
-import { isIri } from "@hyperjump/uri";
+import { isIri } from "../iri.js";
 import { at, fail } from "../errors.js";
 import { namespaces } from "../profiles.js";
 import { legacyScalar } from "./grammar.js";

@@ -4667,6 +4667,7 @@ validate34.evaluated = {
   dynamicItems: false,
 };
 
+const emptyObj0 = Object.create(null);
 const pattern37 = new RegExp("^[0-9a-f]{64}$", "u");
 const pattern51 = new RegExp("^[a-z][a-z0-9-]*$", "u");
 
@@ -4871,7 +4872,7 @@ function validate20(
     var _valid0 = _errs5 === errors;
     valid1 = _valid0;
     if (valid1) {
-      var props0 = {};
+      var props0 = Object.create(emptyObj0);
       props0.archiveCapture = true;
       props0.artifactByteLength = true;
       props0.originMetadata = true;
@@ -4948,7 +4949,7 @@ function validate20(
     valid1 = _valid0;
     if (valid1) {
       if (props0 !== true) {
-        props0 = props0 || {};
+        props0 = props0 || Object.create(emptyObj0);
         props0.archiveCapture = true;
         props0.originMetadata = true;
         props0.requestVariant = true;
@@ -10919,7 +10920,7 @@ function validate40(
   if (_valid0) {
     valid2 = true;
     passing0 = 0;
-    var props0 = {};
+    var props0 = Object.create(emptyObj0);
     props0.validationProfileId = true;
     props0.parseMode = true;
   }
@@ -10983,7 +10984,7 @@ function validate40(
       valid2 = true;
       passing0 = 1;
       if (props0 !== true) {
-        props0 = props0 || {};
+        props0 = props0 || Object.create(emptyObj0);
         props0.validationProfileId = true;
         props0.parseMode = true;
       }
@@ -13108,7 +13109,7 @@ function validate43(
     var _valid0 = _errs5 === errors;
     valid1 = _valid0;
     if (valid1) {
-      var props0 = {};
+      var props0 = Object.create(emptyObj0);
       props0.policy = true;
       props0.schemaVersion = true;
     }
@@ -13438,7 +13439,7 @@ function validate43(
     valid1 = _valid0;
     if (valid1) {
       if (props0 !== true) {
-        props0 = props0 || {};
+        props0 = props0 || Object.create(emptyObj0);
         props0.policy = true;
       }
     }
@@ -13660,7 +13661,7 @@ function validate43(
                   if (_valid1) {
                     valid13 = true;
                     passing0 = 0;
-                    var props1 = {};
+                    var props1 = Object.create(emptyObj0);
                     props1.validationProfileId = true;
                     props1.parseMode = true;
                   }
@@ -13734,7 +13735,7 @@ function validate43(
                       valid13 = true;
                       passing0 = 1;
                       if (props1 !== true) {
-                        props1 = props1 || {};
+                        props1 = props1 || Object.create(emptyObj0);
                         props1.validationProfileId = true;
                         props1.parseMode = true;
                       }
@@ -13909,7 +13910,7 @@ function validate43(
                       var _valid2 = _errs48 === errors;
                       valid16 = _valid2;
                       if (valid16) {
-                        var props2 = {};
+                        var props2 = Object.create(emptyObj0);
                         props2.requestVariant = true;
                         props2.transportPolicy = true;
                       }
@@ -13937,7 +13938,7 @@ function validate43(
                         if (props2 === true) {
                           props1 = true;
                         } else {
-                          props1 = props1 || {};
+                          props1 = props1 || Object.create(emptyObj0);
                           Object.assign(props1, props2);
                         }
                       }
@@ -14043,7 +14044,7 @@ function validate43(
                         var _valid3 = _errs56 === errors;
                         valid20 = _valid3;
                         if (valid20) {
-                          var props3 = {};
+                          var props3 = Object.create(emptyObj0);
                           props3.requestVariant = true;
                           props3.transportPolicy = true;
                         }
@@ -14071,7 +14072,7 @@ function validate43(
                           if (props3 === true) {
                             props1 = true;
                           } else {
-                            props1 = props1 || {};
+                            props1 = props1 || Object.create(emptyObj0);
                             Object.assign(props1, props3);
                           }
                         }
@@ -23284,7 +23285,7 @@ function validate49(
     var valid42 = _errs153 === errors;
     if (valid42) {
       if (props0 !== true) {
-        props0 = props0 || {};
+        props0 = props0 || Object.create(emptyObj0);
         props0.state = true;
       }
       const _errs168 = errors;
@@ -23413,7 +23414,7 @@ function validate49(
       var valid42 = _errs168 === errors;
       if (valid42) {
         if (props0 !== true) {
-          props0 = props0 || {};
+          props0 = props0 || Object.create(emptyObj0);
           props0.state = true;
         }
         const _errs177 = errors;
@@ -23534,7 +23535,7 @@ function validate49(
         var valid42 = _errs177 === errors;
         if (valid42) {
           if (props0 !== true) {
-            props0 = props0 || {};
+            props0 = props0 || Object.create(emptyObj0);
             props0.state = true;
           }
         }

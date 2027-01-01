@@ -1,4 +1,4 @@
-import { isIri } from "@hyperjump/uri";
+import { isIri } from "./iri.js";
 import { fail } from "./errors.js";
 import { optionRecord } from "./resourceBudget.js";
 import {

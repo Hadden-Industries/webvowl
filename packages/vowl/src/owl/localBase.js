@@ -1,4 +1,5 @@
-import { isIri, isIriReference, parseIriReference } from "@hyperjump/uri";
+import { parseIri } from "@hyperjump/uri";
+import { isIri, isIriReference } from "../iri.js";
 import { fail } from "../errors.js";
 
 const relativeReference = (value) =>
@@ -52,7 +53,7 @@ function graphNamesCanCoincide(names) {
     if (!isIriReference(iri)) {
       return false;
     }
-    const { scheme, path, fragment } = parseIriReference(iri);
+    const { scheme, path, fragment } = parseIri(iri);
     fragments.add(fragment);
     fixed += Number(scheme !== undefined);
     // The base can change inherited path segments. An authored terminal

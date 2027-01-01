@@ -1,4 +1,4 @@
-import { isIri, isIriReference } from "@hyperjump/uri";
+import { isIri, isIriReference } from "../iri.js";
 import { OWLManager } from "owlapi/apibinding";
 import { IRI, OWLOntologyLoaderConfiguration } from "owlapi/model";
 import { StringDocumentSource, UnloadableImportError } from "owlapi/io";

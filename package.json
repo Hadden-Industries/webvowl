@@ -2,7 +2,6 @@
   "name": "webvowl",
   "version": "2.0.0",
   "patchedDependencies": {
-    "bcp-47@3.0.0": "patches/bcp-47@3.0.0.patch",
     "deepmerge@4.3.1": "patches/deepmerge@4.3.1.patch"
   },
   "type": "module",
@@ -10,9 +9,9 @@
     "packages/vowl"
   ],
   "dependencies": {
-    "@hyperjump/uri": "1.4.1",
+    "@hyperjump/uri": "2.0.3",
     "@xmldom/xmldom": "0.9.12",
-    "ajv": "8.20.0",
+    "ajv": "8.21.0",
     "d3": "^7.9.2",
     "owlapi": "npm:@hadden-industries/owlapi@>=0.1.0"
   },
@@ -23,22 +22,22 @@
     "@oddbird/popover-polyfill": ">=0.7.3",
     "archiver": ">=8.0.0",
     "canonicalize": "5.1.0",
-    "dependency-cruiser": ">=18.8.0",
-    "eslint": ">=10.16.0",
+    "dependency-cruiser": ">=18.9.1",
+    "eslint": ">=10.17.0",
     "eslint-plugin-compat": ">=7.0.2",
-    "globals": ">=17.15.0",
-    "html-validate": ">=11.24.0",
+    "globals": ">=17.15.1",
+    "html-validate": ">=11.30.0",
     "jest": ">=30.5.2",
     "picomatch": "^4.0.7",
-    "prettier": ">=3.10.1",
-    "stylelint": ">=18.1.0",
+    "prettier": ">=3.10.3",
+    "stylelint": ">=18.3.0",
     "stylelint-config-clean-order": ">=10.0.0",
     "stylelint-config-standard": ">=41.1.0",
     "stylelint-order": ">=9.0.0",
-    "vite": ">=8.4.0",
-    "vite-plugin-eslint2": ">=5.3.0",
+    "vite": ">=8.4.6",
+    "vite-plugin-eslint2": ">=6.1.0",
     "vite-plugin-static-copy": ">=4.1.1",
-    "vite-plugin-stylelint": ">=6.4.0",
+    "vite-plugin-stylelint": ">=7.1.0",
     "yaml": ">=2.9.1"
   },
   "scripts": {
@@ -85,14 +84,15 @@
   },
   "license": "AGPL-3.0-only",
   "overrides": {
+    "bcp-47@3.0.0": "3.0.1",
     "micromark-extension-math@3.1.0": {
-      "katex": "0.19.1"
+      "katex": "0.19.8"
     },
     "owlapi": "$owlapi",
-    "glob@^10 || ^13": "15.0.0",
-    "minimatch@>=7.0.0 <11.0.1": "11.0.10",
+    "glob@^10 || ^13": "15.0.21",
+    "minimatch@>=7.0.0 <11.0.1": "11.0.33",
     "@istanbuljs/load-nyc-config": {
-      "js-yaml": "5.5.0"
+      "js-yaml": "5.6.2"
     }
   },
   "private": true,
