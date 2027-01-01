@@ -637,3 +637,93 @@ test("temporary display keeps ordinary canonical capture and clear restores draw
     h.controller.dispose();
   }
 });
+
+async function cancelLoadDuringSourceSnapshot(controller) {
+  const caller = new AbortController();
+  const reason = new DOMException(
+    "Cancelled while reading source",
+    "AbortError",
+  );
+  let reads = 0;
+  const source = {
+    kind: "ontology-text",
+    documentIri: "urn:cancelled-source",
+    format: "functional",
+    get text() {
+      reads += 1;
+      caller.abort(reason);
+      return "Ontology(<urn:cancelled-source> Declaration(Class(<urn:Other>)))";
+    },
+  };
+  await expect(
+    controller.loadOntology({ source }, { signal: caller.signal }),
+  ).rejects.toBe(reason);
+  expect(reads).toBe(1);
+}
+
+test("source snapshot cancellation preserves the temporary drawing and an existing capture", async () => {
+  const h = await canonicalControllerHarness();
+  let gate;
+  let outcome;
+  try {
+    await h.controller.setVisualizationView({
+      nodesShown: { mode: "exact", requestedCount: 0 },
+    });
+    const ordinary = await h.session.capture();
+    await h.controller.revealOntologyNeighborhood({
+      ontologyElementReferences: [h.reference()],
+    });
+    const accepted = h.controller.getState();
+    expect(accepted.temporaryPresentation).toMatchObject({
+      kind: "neighborhood",
+      counts: { nodes: 2 },
+    });
+    const drawing = h.double.observe();
+    gate = h.deferWorker("capture-model");
+    outcome = h.controller.exportVisualization({ format: "vowl-json" }).then(
+      (artifact) => ({ artifact }),
+      (error) => ({ error }),
+    );
+    await gate.started.promise;
+
+    await cancelLoadDuringSourceSnapshot(h.controller);
+    expect(h.controller.getState()).toBe(accepted);
+    expect(h.session.hasNeighborhood()).toBe(true);
+    expect(h.double.observe()).toEqual(drawing);
+    expect(h.artifacts).toHaveLength(0);
+    gate.resolve();
+    expect(await outcome).toMatchObject({ artifact: { bytes: ordinary } });
+    expect(h.artifacts).toHaveLength(1);
+    expect(h.controller.getState()).toBe(accepted);
+  } finally {
+    gate?.resolve();
+    await outcome;
+    h.controller.dispose();
+  }
+});
+
+test("source snapshot cancellation preserves a pending node count adjustment", async () => {
+  const h = await canonicalControllerHarness();
+  try {
+    const requested = { mode: "exact", requestedCount: 1 };
+    h.controller.stageNodeCountAdjustment(requested);
+    const accepted = h.controller.getState();
+    expect(accepted.nodeCountAdjustment).toMatchObject({
+      status: "pending",
+      requestedNodesShown: requested,
+    });
+
+    await cancelLoadDuringSourceSnapshot(h.controller);
+    expect(h.controller.getState()).toBe(accepted);
+    await h.controller.flushNodeCountAdjustment();
+    expect(h.controller.getState()).toMatchObject({
+      loadGeneration: accepted.loadGeneration,
+      source: accepted.source,
+      view: { nodesShown: requested },
+      nodeCountStatus: { shownNodeCount: 1 },
+      nodeCountAdjustment: null,
+    });
+  } finally {
+    h.controller.dispose();
+  }
+});

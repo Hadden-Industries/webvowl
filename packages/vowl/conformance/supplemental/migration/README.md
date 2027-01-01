@@ -14,9 +14,12 @@ No earlier frozen corpus or expected output was replaced.
 `historical.mjs` reads exact Git blobs from the pinned historical revision and executes the pinned builder and serializer to produce **input only**.
 It resolves the builder's sole model import to the installed public `owlapi/model` API.
 The manifest records the historical Git object IDs, hashes, exact execution scope, and installed constructor dependency.
-It does not claim a historical dependency rebuild or full browser/controller execution. Saved arrangement/settings and malformed variants are explicitly described as independently authored mutations.
+It does not claim a historical dependency rebuild or full browser/controller execution.
+Saved arrangement/settings and malformed variants are explicitly described as independently authored mutations.
 
-`cases.mjs` and `artifact-cases.mjs` manually transcribe retained source and state from A2–A4/B2–B5 and the ingress field rules. They do not import, read, execute, or derive expectations from the product migration implementation. The previously reviewed independent typed-RDF producer supplies RDFC/canonical outputs from those expected models.
+`cases.mjs` and `artifact-cases.mjs` manually transcribe retained source and state from A2–A4/B2–B5 and the ingress field rules.
+They do not import, read, execute, or derive expectations from the product migration implementation.
+The previously reviewed independent typed-RDF producer supplies RDFC/canonical outputs from those expected models.
 The migration producer and verifier source hashes are pinned alongside its dependencies and authorities.
 
 Two actual historical collisions are checked during authoring: one three-member equivalence axiom versus its three binary pairs, and the analogous disjointness forms.

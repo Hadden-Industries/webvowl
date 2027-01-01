@@ -1,5 +1,5 @@
-import canonicalize from "canonicalize";
-import { isIri } from "@hyperjump/uri";
+import { canonicalJsonText } from "vowl/json";
+import { isIri } from "vowl/iri";
 
 const encoder = new TextEncoder();
 // SHA-256 is a pure function of the exact preimage. Reuse only bounded textual
@@ -85,10 +85,10 @@ export function ontologySourceKey(iri) {
   return textIdentityDigest(ontologySourceIri(iri));
 }
 
-/** Provider-owned domain separation and RFC 8785 encoding, using the native JCS library. */
+/** Provider-owned domain separation with RFC 8785 encoding. */
 export function ontologyRecordIdentity(domain, value) {
   return textIdentityDigest(
-    `hadden-ontology-cache/${domain}/v1\n${canonicalize(value)}`,
+    `hadden-ontology-cache/${domain}/v1\n${canonicalJsonText(value)}`,
   );
 }
 

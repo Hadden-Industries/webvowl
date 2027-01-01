@@ -227,15 +227,11 @@ export function createNavigationMenu({
 
     // connect to mouseWheel
     scrollContainer.addEventListener("wheel", function (event) {
-      const wheelEvent = event;
-      let offset;
-      if (wheelEvent.deltaY < 0) {
-        offset = 20;
+      // Shift+wheel and horizontal trackpad swipes report no vertical delta.
+      // The browser scrolls those natively, so map only a vertical wheel.
+      if (Number.isFinite(event.deltaY) && event.deltaY !== 0) {
+        scrollContainer.scrollLeft += event.deltaY < 0 ? 20 : -20;
       }
-      if (wheelEvent.deltaY > 0) {
-        offset = -20;
-      }
-      scrollContainer.scrollLeft += offset;
       navigationMenu.hideAllMenus();
       navigationMenu.updateScrollButtonVisibility();
     });

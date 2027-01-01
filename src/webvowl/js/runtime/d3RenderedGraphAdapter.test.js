@@ -718,6 +718,44 @@ function createAdapterHarness() {
 }
 
 describe("D3 rendered graph adapter", () => {
+  test("hands the application's expansion element to the renderer it constructs, and nothing unnamed", () => {
+    const graphContainerElement = {};
+    const selectedOccurrenceExpansionElement = {};
+    const renderedGraphConfiguration = createRenderedGraphConfiguration();
+    const createRenderer = jest.fn(() => ({
+      load() {},
+      setRenderedGraphEventPort() {},
+    }));
+    const dependencies = {
+      createRenderer,
+      graphContainerElement,
+      observeNextPaint: () => Promise.resolve(),
+      renderedGraphConfiguration,
+    };
+    createD3RenderedGraphAdapter({
+      ...dependencies,
+      selectedOccurrenceExpansionElement,
+    });
+    expect(createRenderer).toHaveBeenLastCalledWith(
+      graphContainerElement,
+      renderedGraphConfiguration,
+      { selectedOccurrenceExpansionElement },
+    );
+    // A host without the slot still gets a renderer; it simply never expands.
+    createD3RenderedGraphAdapter(dependencies);
+    expect(createRenderer).toHaveBeenLastCalledWith(
+      graphContainerElement,
+      renderedGraphConfiguration,
+      { selectedOccurrenceExpansionElement: undefined },
+    );
+    expect(() =>
+      createD3RenderedGraphAdapter({
+        ...dependencies,
+        occurrenceExpansionElement: {},
+      }),
+    ).toThrow("invalid dependency field set");
+  });
+
   test("applies initial view values before first paint without UI callbacks or redraws of retired data", async () => {
     const harness = createAdapterHarness();
     const { renderedGraphRuntime, renderedGraphInternalsFixture: renderer } =
@@ -987,6 +1025,41 @@ describe("D3 rendered graph adapter", () => {
     expect((await unpinning).occurrences[0].isPinned).toBe(false);
   });
 
+  test("a full batch reads the drawing once before mutation and once after paint", async () => {
+    const harness = createAdapterHarness();
+    const runtime = harness.renderedGraphRuntime;
+    const renderer = harness.renderedGraphInternalsFixture;
+    const request = replacementRequest(1);
+    const { nodes, applicationBindings } = request.drawing;
+    for (let i = nodes.length; i < 100; i++) {
+      const occurrence = `extra-${i}`;
+      nodes.push({ ...nodes[0], occurrence });
+      applicationBindings.push({
+        ...applicationBindings[0],
+        occurrence,
+        runtimeReference: { loadGeneration: 1, occurrenceId: occurrence },
+      });
+    }
+    const mounting = runtime.replaceCanonicalDrawing(request);
+    harness.renderedGraphTestHarness.completeInitialPaint(1);
+    await mounting;
+    const before = runtime.readRenderedArrangement();
+    const changes = before.occurrences
+      .slice(1)
+      .reverse()
+      .map(({ reference }, i) => ({ reference, xPx: i, yPx: i + 1 }));
+    expect(changes).toHaveLength(100);
+    const reads = jest.spyOn(renderer, "readArrangement");
+    const moving = runtime.setRenderedArrangement({ changes });
+    expect(reads).toHaveBeenCalledTimes(1);
+    harness.renderedGraphTestHarness.completeVisualizationViewApplication(1);
+    const after = await moving;
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(after.occurrences[0]).toEqual(before.occurrences[0]);
+    expect(after.occurrences.slice(1).reverse()).toMatchObject(changes);
+    runtime.dispose();
+  });
+
   test("rejects a whole arrangement request before mutation when any occurrence is absent or retired", async () => {
     const harness = createAdapterHarness();
     await loadGeneration(harness, 1);
@@ -1013,6 +1086,27 @@ describe("D3 rendered graph adapter", () => {
       }),
     ).rejects.toThrow();
     expect(runtime.readRenderedArrangement()).toEqual(next);
+  });
+
+  test("a drawing retired while reading a request cannot receive the batch", async () => {
+    const harness = createAdapterHarness();
+    await loadGeneration(harness, 1);
+    const runtime = harness.renderedGraphRuntime;
+    const apply = jest.spyOn(
+      harness.renderedGraphInternalsFixture,
+      "applyArrangement",
+    );
+    const { reference } = runtime.readRenderedArrangement().occurrences[0];
+    const changes = [{ reference, isPinned: true }];
+    const moving = runtime.setRenderedArrangement({
+      get changes() {
+        runtime.clearRenderedGraph();
+        return changes;
+      },
+    });
+    await expect(moving).rejects.toMatchObject({ name: "AbortError" });
+    expect(apply).not.toHaveBeenCalled();
+    runtime.dispose();
   });
 
   test("selects a drawn occurrence through the same native focus and selection events", async () => {
@@ -2259,6 +2353,45 @@ describe("D3 rendered graph adapter", () => {
     }
   });
 
+  test("focus includes every matching binding once per target and retires the index on revision", async () => {
+    const harness = createAdapterHarness();
+    const runtime = harness.renderedGraphRuntime;
+    const renderer = harness.renderedGraphInternalsFixture;
+    const request = replacementRequest(1);
+    const { applicationBindings } = request.drawing;
+    const coarse = { kind: "property", iri: "urn:p" };
+    const object = { ...coarse, roleKind: "object-property" };
+    const data = { ...coarse, roleKind: "data-property" };
+    applicationBindings[2].semanticReferences = [object, object];
+    applicationBindings[3].semanticReferences = [object, data];
+    const mounting = runtime.replaceCanonicalDrawing(request);
+    harness.renderedGraphTestHarness.completeInitialPaint(1);
+    await mounting;
+    const focus = (references) =>
+      runtime.setVisualizationFocus({ loadGeneration: 1, focus: references });
+    focus([data, object]);
+    expect(renderer.highlightedElementIds.at(-1)).toEqual([
+      "edge:knows",
+      "knows",
+      "edge:knows",
+    ]);
+    const resets = renderer.highlightResets;
+    expect(() => focus([object, coarse])).toThrow(
+      expect.objectContaining({ code: "ELEMENT_AMBIGUOUS" }),
+    );
+    expect(renderer.highlightResets).toBe(resets);
+    applicationBindings[3].semanticReferences = [];
+    runtime.applyCanonicalDrawingRevision({
+      loadGeneration: 1,
+      baseRevision: 0,
+      documentRevision: 1,
+      drawing: request.drawing,
+    });
+    focus([coarse]);
+    expect(renderer.highlightedElementIds.at(-1)).toEqual(["knows"]);
+    runtime.dispose();
+  });
+
   test("replaces focus membership and reapplies retained focus after a language redraw", async () => {
     const harness = createAdapterHarness();
     await loadGeneration(harness, 1);
@@ -2446,6 +2579,9 @@ describe("D3 rendered graph adapter", () => {
         occurrenceId: "occurrence-repeat",
       },
     });
+    // An edge can carry this identity for highlighting but has no node footprint.
+    request.drawing.applicationBindings[3].semanticReferences =
+      request.drawing.applicationBindings[0].semanticReferences;
     const mounting = runtime.replaceCanonicalDrawing(request);
     harness.renderedGraphTestHarness.completeInitialPaint(1);
     await mounting;
@@ -2456,9 +2592,7 @@ describe("D3 rendered graph adapter", () => {
       heightPx: 70,
       shape: "ellipse",
     };
-    native.readOccurrenceGeometry = jest.fn((id) =>
-      id.startsWith("Person") ? geometry : null,
-    );
+    native.readOccurrenceGeometry = jest.fn(() => geometry);
     const before = runtime.readCanonicalDrawingState();
     const events = [];
     runtime.subscribeToRenderedGraphEvents((event) => events.push(event));

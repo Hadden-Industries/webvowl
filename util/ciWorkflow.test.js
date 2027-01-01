@@ -1,6 +1,18 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
+import { ubuntuRunner } from "./runnerPolicy.mjs";
+import { syncActionVersions } from "./syncActionVersions.mjs";
+import { projectUbuntuRunners } from "./syncUbuntuRunners.mjs";
 
 const workflow = parse(
   readFileSync(
@@ -12,13 +24,131 @@ const gate = workflow.jobs.required.steps.find((step) =>
   step.run?.endsWith(" gate"),
 );
 
+test("each workflow uses the action pins from the shared catalog", () => {
+  expect(() => syncActionVersions()).not.toThrow();
+});
+
+const oldPin = { tag: "v1.0.0", revision: "a".repeat(40) };
+const newPin = { tag: "v1.1.0", revision: "b".repeat(40) };
+
+function versionedWorkflow(step, job = step) {
+  return `on:
+  workflow_dispatch:
+    inputs:
+      uses:
+        type: string
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      uses: actions/example@${oldPin.revision}
+    steps:
+      - uses: actions/example@${step.revision} # ${step.tag}
+      - { uses: actions/example@${step.revision} } # ${step.tag}
+      - uses: >- # ${step.tag}
+          actions/example@${step.revision}
+        with: {key: value}
+  flow:
+    runs-on: ubuntu-latest
+    steps: [
+      {uses: actions/example@${step.revision}}, # ${step.tag}
+      {uses: actions/example@${step.revision}} # ${step.tag}
+    ]
+  reuse:
+    uses: actions/example/.github/workflows/reusable.yml@${job.revision} # ${job.tag}
+`;
+}
+
+function withActionPins(source, check) {
+  const root = mkdtempSync(join(tmpdir(), "webvowl-action-pins-"));
+  const directory = pathToFileURL(root + sep);
+  try {
+    mkdirSync(new URL("workflows/", directory));
+    const catalog = new URL("action-versions.json", directory);
+    const workflowFile = new URL(
+      "workflows/release%23nightly%25.yml",
+      directory,
+    );
+    writeFileSync(
+      catalog,
+      JSON.stringify({
+        schemaVersion: 1,
+        actions: { "actions/example": oldPin },
+      }),
+    );
+    writeFileSync(workflowFile, source);
+    check({ directory, catalog, workflowFile });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("the action catalog adopts consistent proposed pins and projects only action references", () => {
+  const proposed = versionedWorkflow(newPin);
+  withActionPins(proposed, ({ directory, catalog, workflowFile }) => {
+    expect(() => syncActionVersions({ directory })).toThrow(/drift/);
+    syncActionVersions({ directory, mode: "adopt" });
+    expect(JSON.parse(readFileSync(catalog, "utf8")).actions).toEqual({
+      "actions/example": newPin,
+    });
+    expect(readFileSync(workflowFile, "utf8")).toBe(proposed);
+    writeFileSync(
+      workflowFile,
+      versionedWorkflow(oldPin).replace(`} # ${oldPin.tag}`, "}"),
+    );
+    syncActionVersions({ directory, mode: "write" });
+    expect(readFileSync(workflowFile, "utf8")).toBe(proposed);
+    syncActionVersions({ directory });
+  });
+});
+
+test("action adoption rejects inconsistent workflow proposals before writing", () => {
+  withActionPins(
+    versionedWorkflow(newPin, oldPin),
+    ({ directory, catalog }) => {
+      const original = readFileSync(catalog, "utf8");
+      expect(() => syncActionVersions({ directory, mode: "adopt" })).toThrow(
+        /disagree/,
+      );
+      expect(readFileSync(catalog, "utf8")).toBe(original);
+    },
+  );
+});
+
+test("each workflow projects its Ubuntu selectors from the same release", () => {
+  const alternate =
+    ubuntuRunner === "ubuntu-24.04" ? "ubuntu-26.04" : "ubuntu-24.04";
+  const selectors = { codeql: 3, "dependency-review": 1, "webvowl-ci": 7 };
+  for (const [name, count] of Object.entries(selectors)) {
+    const source = readFileSync(
+      new URL("../.github/workflows/" + name + ".yml", import.meta.url),
+      "utf8",
+    );
+    const stale = source.replaceAll(ubuntuRunner, alternate);
+    expect(source.split(ubuntuRunner)).toHaveLength(count + 1);
+    expect(projectUbuntuRunners(name, source)).toBe(source);
+    expect(projectUbuntuRunners(name, source, alternate)).toBe(stale);
+    expect(projectUbuntuRunners(name, stale)).toBe(source);
+  }
+});
+
+test("the Ubuntu projector rejects unregistered jobs before generation", () => {
+  const source = readFileSync(
+    new URL("../.github/workflows/codeql.yml", import.meta.url),
+    "utf8",
+  );
+  const changed =
+    source.trimEnd() +
+    "\n  extra: {runs-on: ubuntu-24.04, steps: [{run: echo extra}]}\n";
+  expect(() => projectUbuntuRunners("codeql", changed)).toThrow(
+    /job inventory differs/,
+  );
+});
+
 test("Python provisioning preserves the repository selector and isolated locked environment", () => {
   const steps = workflow.jobs.tooling.steps;
   const provisioning = steps.find((step) =>
     step.uses?.startsWith("actions/setup-python@"),
-  );
-  expect(provisioning.uses).toBe(
-    "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
   );
   expect(provisioning.with).toEqual({
     "python-version-file": ".python-version",
@@ -33,6 +163,29 @@ test("Python provisioning preserves the repository selector and isolated locked 
   expect(steps[environment + 1].run.trim()).toBe(
     "node util/runRepositoryPython.mjs -m pip install --require-hashes --only-binary=:all: --no-binary=PyYAML -r requirements.lock.txt",
   );
+});
+
+test("application tests get the standard-library Python that ZIP readback needs", () => {
+  const steps = workflow.jobs.application.steps;
+  const provisioning = steps.findIndex((step) =>
+    step.uses?.startsWith("actions/setup-python@"),
+  );
+  const environment = steps.findIndex(
+    (step) => step.run === "python -m venv .venv",
+  );
+  const tests = steps.findIndex(
+    (step) => step.run === "npm test -- --runInBand",
+  );
+  expect(steps[provisioning].with).toEqual({
+    "python-version-file": "webvowl/.python-version",
+  });
+  expect(steps[provisioning].uses).toBe(
+    workflow.jobs.tooling.steps.find((step) =>
+      step.uses?.startsWith("actions/setup-python@"),
+    ).uses,
+  );
+  expect(environment).toBeGreaterThan(provisioning);
+  expect(tests).toBeGreaterThan(environment);
 });
 
 test("reuse wiring authenticates a bounded immutable receipt and preserves required gate", () => {
@@ -68,7 +221,7 @@ test("reuse wiring authenticates a bounded immutable receipt and preserves requi
   expect(workflow.jobs.required.name).toBe("WebVOWL application");
   expect(workflow.jobs.tooling.name).toBe("Python tooling (${{ matrix.os }})");
   expect(workflow.jobs.tooling.strategy.matrix.os).toEqual([
-    "ubuntu-24.04",
+    ubuntuRunner,
     "windows-latest",
   ]);
   for (const job of ["application", "tooling", "documentation", "json"]) {
@@ -147,14 +300,37 @@ test("JSON checking runs on both platforms unless scope verifies PR reuse", () =
   expect(json).toBeDefined();
   expect(json.needs).toBe("scope");
   expect(json.if).toBe("needs.scope.outputs.reuse != 'true'");
-  expect(json.strategy.matrix.os).toEqual(["ubuntu-24.04", "windows-2025"]);
+  expect(json.strategy.matrix.os).toEqual([ubuntuRunner, "windows-2025"]);
   expect(workflow.jobs.required.needs).toContain("json");
+  expect(workflow.permissions).toEqual({ contents: "read" });
+  expect(json.permissions).toBeUndefined();
   const commands = json.steps.map((step) => step.run).filter(Boolean);
   expect(commands.join("\n")).toContain("npm ci --ignore-scripts");
-  expect(commands.slice(-2)).toEqual([
-    "npm run build:bundle",
-    "node util/verifyGeneratedRepositoryJson.mjs",
+  expect(commands.slice(-3)).toEqual([
+    "npm run build:local",
+    'node util/createGeneratedJsonCiFixture.mjs deploy deploy/.vite/webvowl-generated-assets.json "${{ runner.temp }}/webvowl-ci-release-fixture"',
+    [
+      "node util/verifyGeneratedRepositoryJson.mjs",
+      "--public-root deploy --vite-manifest deploy/.vite/webvowl-generated-assets.json",
+      '--release-public-root "${{ runner.temp }}/webvowl-ci-release-fixture/dist"',
+      '--release-manifest "${{ runner.temp }}/webvowl-ci-release-fixture/release-manifest.json"',
+    ].join(" "),
   ]);
+  expect(
+    commands.filter((command) =>
+      command.includes("util/verifyGeneratedRepositoryJson.mjs"),
+    ),
+  ).toHaveLength(1);
+});
+
+test("npm exposes local compilation and sealed ZIP packaging without selecting the production controller", () => {
+  const { scripts } = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+  );
+  expect(scripts["build:local"]).toBe("vite build --mode production");
+  expect(scripts.zip).toBe("node util/packageSealedStaticSite.mjs");
+  expect(scripts["build:release"]).toBeUndefined();
+  expect(scripts.deploy).toBeUndefined();
 });
 
 test.each(["failure", "cancelled", "skipped", ""])(

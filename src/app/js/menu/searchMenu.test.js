@@ -601,6 +601,35 @@ describe("searchMenu responsive controls, clear button, and mobile overlay state
     expect(escapeEvent.defaultPrevented).toBe(true);
   });
 
+  test("retains six ranked labels and collects later references for those labels", () => {
+    let referenceReads = 0;
+    const matches = Array.from({ length: 100 }, (_, i) => ({
+      displayLabel: `Person ${i === 99 ? 0 : i}`,
+      isFocusable: true,
+      get ontologyElementReference() {
+        referenceReads++;
+        return { kind: "class", iri: `urn:person:${i}` };
+      },
+    }));
+    sharedSearchController.findOntologyElements = () => ({ matches });
+    const menu = searchMenuFactory({
+      documentObject: mockDoc,
+      webVowlController: sharedSearchController,
+    });
+    menu.setup();
+    searchInput.value = "Person";
+    searchInput.dispatchEvent({ type: "input", target: searchInput });
+    expect(listbox.children).toHaveLength(6);
+    expect(referenceReads).toBe(7);
+    listbox.children[0].onclick({ stopPropagation() {} });
+    expect(sharedViewRequests.at(-1)).toEqual({
+      focus: [
+        { kind: "class", iri: "urn:person:0" },
+        { kind: "class", iri: "urn:person:99" },
+      ],
+    });
+  });
+
   test("moves through search suggestions with ArrowDown", () => {
     const searchMenu = searchMenuFactory({
       documentObject: global.document,

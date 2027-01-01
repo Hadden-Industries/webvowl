@@ -24,6 +24,7 @@ import {
   normalizeVisualizationFilename,
   ONTOLOGY_ROLE_KINDS,
   ONTOLOGY_ELEMENT_KINDS,
+  WebVowlOperationError,
 } from "../controller/webVowlControllerContracts.js";
 
 // The agent-facing surface of this page. Each tool is a
@@ -41,6 +42,7 @@ const ONTOLOGY_TEXT_FORMAT_KEYS = Object.freeze(
 );
 
 const VISIBILITY_FILTER_VALUES = Object.freeze(["show", "hide"]);
+const DEFAULT_EXPORT_VISUALIZATION_FORMAT = "svg";
 
 // A location an agent may name. Long enough for a real IRI, short enough that a
 // listing cannot be used to smuggle a payload.
@@ -271,7 +273,7 @@ export const WEB_MCP_TOOL_DEFINITIONS = Object.freeze([
         reuseCachedOntology: Object.freeze({
           type: "boolean",
           description:
-            "Reuse a cached remote ontology and visualization if available. False or omission retrieves the original again, like Reload source.",
+            "Omission and true permit reuse of a validated OWL parse result. False forces a fresh parse. Every value uses the configured acquisition policy.",
         }),
         source: Object.freeze({
           description: "Where the ontology comes from.",
@@ -491,8 +493,8 @@ export const WEB_MCP_TOOL_DEFINITIONS = Object.freeze([
         format: Object.freeze({
           type: "string",
           enum: Object.freeze(["svg", "vowl-json", "turtle", "latex"]),
-          default: "svg",
-          description: "Artifact format, matching the Export menu.",
+          default: DEFAULT_EXPORT_VISUALIZATION_FORMAT,
+          description: "Format for the browser-local artifact.",
         }),
         filename: Object.freeze({
           type: "string",
@@ -1302,7 +1304,7 @@ export function normalizeExportVisualizationToolInput(toolInput = {}) {
 
   const format =
     toolInput.format === undefined
-      ? "svg"
+      ? DEFAULT_EXPORT_VISUALIZATION_FORMAT
       : assertEnumMember(toolInput.format, "format", [
           "svg",
           "vowl-json",
@@ -1330,9 +1332,8 @@ export function normalizeExportVisualizationToolInput(toolInput = {}) {
                 ]),
         }
       : {};
-  if (toolInput.format !== undefined) {
-    exportRequest.format = format;
-  }
+  // The shared controller has a separate default for direct embedding calls.
+  exportRequest.format = format;
   if (
     (format === "vowl-json" || format === "turtle") &&
     (toolInput.settleTimeoutMs !== undefined ||
@@ -1442,17 +1443,19 @@ function projectedJsonValue(candidateValue) {
   if (Object.prototype.toString.call(candidateValue) !== "[object Object]") {
     return undefined;
   }
-  const projectedRecord = {};
+  const projectedFields = [];
   for (const [fieldName, fieldValue] of Object.entries(candidateValue)) {
     if (INTERNAL_FIELD_NAMES_NEVER_PROJECTED.includes(fieldName)) {
       continue;
     }
     const projectedFieldValue = projectedJsonValue(fieldValue);
     if (projectedFieldValue !== undefined) {
-      projectedRecord[fieldName] = projectedFieldValue;
+      projectedFields.push([fieldName, projectedFieldValue]);
     }
   }
-  return projectedRecord;
+  // Object.fromEntries defines own data properties, so a field named
+  // __proto__ stays a field instead of replacing the record's prototype.
+  return Object.fromEntries(projectedFields);
 }
 
 function serializedLength(projectedResult) {
@@ -1945,6 +1948,11 @@ const WEB_MCP_TOOL_ROUTES = Object.freeze({
   load_ontology: Object.freeze({
     normalizeToolInput: normalizeLoadOntologyToolInput,
     controllerOperationName: "loadOntology",
+    // Grant the existing local-source capability only after closed tool validation.
+    createControllerRequest: (request) =>
+      request.source.kind === "ontology-text"
+        ? { ...request, source: { ...request.source, localSource: true } }
+        : request,
   }),
   get_ontology_summary: Object.freeze({
     normalizeToolInput: normalizeOntologySummaryToolInput,
@@ -2036,7 +2044,6 @@ export function createWebMcpToolDispatch({ webVowlController }) {
     ceiling: WEB_MCP_TOOL_RESULT_CHARACTER_CEILING,
     refuse,
   });
-  let shareLinkSequence = 0;
   const readSearchPage = createOntologySearchPager({
     ceiling: WEB_MCP_TOOL_RESULT_CHARACTER_CEILING,
     refuse,
@@ -2213,7 +2220,7 @@ export function createWebMcpToolDispatch({ webVowlController }) {
             },
           }) > WEB_MCP_TOOL_RESULT_CHARACTER_CEILING
         ) {
-          const pageToken = `share-link-${++shareLinkSequence}`;
+          const pageToken = crypto.randomUUID();
           capturedShareLinks.set(
             pageToken,
             Object.freeze({ ...controllerResult }),
@@ -2235,6 +2242,20 @@ export function createWebMcpToolDispatch({ webVowlController }) {
           ),
         );
       } catch (operationError) {
+        if (
+          toolName === "load_ontology" &&
+          controllerRequest.source.kind === "ontology-text" &&
+          operationError?.code === "MAPPING_BASE_REQUIRED"
+        ) {
+          return projectWebMcpToolFailure(
+            toolName,
+            new WebVowlOperationError({
+              code: "SOURCE_REJECTED",
+              message:
+                "A relative reference in the supplied ontology needs a base IRI. Use absolute IRIs or declare an absolute base where the syntax supports it.",
+            }),
+          );
+        }
         return projectWebMcpToolFailure(toolName, operationError);
       }
     },

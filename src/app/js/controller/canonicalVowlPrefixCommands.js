@@ -1,4 +1,4 @@
-import { isIri } from "@hyperjump/uri";
+import { isIri } from "vowl/iri";
 import { PROTECTED_ONTOLOGY_EDITOR_PREFIXES } from "./ontologyEditorPrefixes.js";
 
 function requireEditableName(name) {

@@ -1,6 +1,7 @@
 /** Exercise npm's own eligibility gate and the development setup consumer. */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -15,6 +16,39 @@ const workflow = parse(
   ),
 );
 const npmCliPath = process.env.npm_execpath;
+
+test("the private VOWL workspace resolves the root selections for shared dependencies", () => {
+  const rootRequire = createRequire(
+    new URL("../package.json", import.meta.url),
+  );
+  const workspaceManifest = new URL(
+    "../packages/vowl/package.json",
+    import.meta.url,
+  );
+  const workspaceRequire = createRequire(workspaceManifest);
+  const { dependencies } = JSON.parse(readFileSync(workspaceManifest, "utf8"));
+  for (const [name, specifier] of Object.entries(dependencies)) {
+    if (Object.hasOwn(repositoryManifest.dependencies, name)) {
+      expect(specifier).toBe("*");
+      expect(workspaceRequire.resolve(name)).toBe(rootRequire.resolve(name));
+    }
+  }
+});
+
+test.each([
+  "vite",
+  "stylelint",
+  "dependency-cruiser",
+  "@hadden-industries/markdown-quality",
+])("%s resolves the upstream picomatch package", (tool) => {
+  const manifest = new URL(
+    `../node_modules/${tool}/package.json`,
+    import.meta.url,
+  );
+  const requireTool = createRequire(manifest);
+  const installed = requireTool.resolve("picomatch/package.json");
+  expect(JSON.parse(readFileSync(installed, "utf8")).name).toBe("picomatch");
+});
 
 /** Use a disposable project so native npm enforcement cannot mutate the checkout. */
 function withNpmProject(manifest, action) {
@@ -90,7 +124,6 @@ test("setup accepts npm admitted by devEngines without a second exact selector",
       ]) {
         writeFileSync(join(directory, filename), "");
       }
-      writeFileSync(join(directory, ".node-version"), process.versions.node);
       // Stop at Python validation, before installation; npm eligibility is already proved.
       writeFileSync(join(directory, ".python-version"), "999.0.0");
       writeFileSync(

@@ -1907,6 +1907,9 @@ test("cancelled merge choices leave both live model and placements unchanged", a
   const reference = scene.reference(initial.inspection.occurrences[0].id);
   scene.arrange([{ reference, position: { x: 500, y: 400 } }]);
   const [first, second] = initial.inspection.records.subjects;
+  const surviving = session.target(first.id);
+  const retired = session.target(second.id);
+  expect(session.resolveTarget(retired)).toBe(second.id);
   const changes = [
     {
       kind: "replace",
@@ -1919,11 +1922,18 @@ test("cancelled merge choices leave both live model and placements unchanged", a
     session.edit(changes, { reconcile: async () => null }),
   ).rejects.toMatchObject({ code: "DOCUMENT_EDIT_CANCELLED" });
   expect(session.snapshot()).toEqual(before);
+  expect(session.resolveTarget(retired)).toBe(second.id);
   const merged = await session.edit(changes, {
     reconcile: async (conflicts) =>
       new Map([[conflicts[0].occurrence, reference]]),
   });
   expect(merged.inspection.occurrences).toHaveLength(1);
+  expect(session.resolveTarget(surviving)).toBe(
+    merged.inspection.records.subjects[0].id,
+  );
+  expect(() => session.resolveTarget(retired)).toThrow(
+    expect.objectContaining({ code: "DOCUMENT_TARGET_EXPIRED" }),
+  );
   expect(merged.visualization.placements[0].position).toEqual({
     x: 500,
     y: 400,

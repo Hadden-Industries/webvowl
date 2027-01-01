@@ -399,6 +399,34 @@ describe("navigationMenu and popover event listeners", () => {
     },
   );
 
+  test.each([
+    ["a horizontal swipe", { deltaX: 40, deltaY: 0 }, 30],
+    ["a non-finite delta", { deltaY: Number.NaN }, 30],
+    ["wheel up", { deltaY: -100 }, 50],
+    ["wheel down", { deltaY: 100 }, 10],
+  ])(
+    "%s keeps or moves the menu scroll position",
+    (_label, deltas, expected) => {
+      const navMenu = navigationMenuFactory({
+        documentObject: global.document,
+        windowObject: global.window,
+        locationObject: global.location,
+        requestAnimationFrameFunction: () => 0,
+      });
+      navMenu.setup();
+      const scrollContainer = document.getElementById("menuElementContainer");
+      scrollContainer.clientWidth = 300;
+      scrollContainer.scrollWidth = 500;
+      scrollContainer.scrollLeft = 30;
+      const wheel = Object.assign(new CustomEvent("wheel", { bubbles: true }), {
+        deltaX: 0,
+        ...deltas,
+      });
+      scrollContainer.dispatchEvent(wheel);
+      expect(scrollContainer.scrollLeft).toBe(expected);
+    },
+  );
+
   test("keeps scroll-button visibility in sync with the menu viewport", () => {
     const navMenu = navigationMenuFactory({
       documentObject: global.document,

@@ -75,6 +75,12 @@ export function canonicalFailureDetails(value) {
           }
         }
       }
+      for (const name of ["line", "column"]) {
+        const entry = Object.getOwnPropertyDescriptor(record, name)?.value;
+        if (Number.isSafeInteger(entry) && entry > 0) {
+          details[name] = entry;
+        }
+      }
     }
   }
   return details;
@@ -84,6 +90,16 @@ export function canonicalFailureDetails(value) {
 export function canonicalLoadingMessage(error) {
   if (error?.name === "TimeoutError") {
     return "Retrieving the ontology source took too long. Check the source URL and try again.";
+  }
+  if (error?.code === "MAPPING_BASE_REQUIRED") {
+    const { line, column } = canonicalFailureDetails(error);
+    if (line !== undefined) {
+      const position =
+        column === undefined
+          ? `line ${line}`
+          : `line ${line}, column ${column}`;
+      return `A relative reference at ${position} needs a base IRI.`;
+    }
   }
   if (
     [
@@ -157,6 +173,10 @@ export function canonicalLoadingMessage(error) {
       "The ontology and its imports exceed the RDF canonicalization-work limit. Try a smaller ontology or import closure.",
     MAPPING_SYNTAX_INVALID:
       "The document could not be parsed as OWL. Check its syntax.",
+    MAPPING_BASE_REQUIRED:
+      "A relative reference in this file needs a base IRI.",
+    MAPPING_LOCAL_BASE_COLLISION:
+      "The base IRI is also an import address. WebVOWL cannot distinguish that import from the selected file.",
     MAPPING_IMPORT_UNRESOLVED: "An ontology import could not be loaded.",
     MAPPING_AMBIGUOUS:
       "The ontology has an ambiguous interpretation that could not be resolved.",

@@ -1265,6 +1265,7 @@ describe("export_visualization input normalization", () => {
   });
   test("applies the advertised defaults", () => {
     expect(normalizeExportVisualizationToolInput({})).toEqual({
+      format: "svg",
       settleTimeoutMs: 12000,
       onTimeout: "fail",
     });
@@ -1356,6 +1357,32 @@ describe("tool result projection", () => {
     expect(projectedResult.toolResult.matches[0].displayLabel).toBe(
       injectionLikeLabel,
     );
+  });
+
+  test("keeps a result field named __proto__ as data", () => {
+    // Ontology-derived maps can be keyed by local names, and JSON.parse
+    // creates such a key as an ordinary own property.
+    const facts = JSON.parse('{"__proto__": "local name", "label": "A"}');
+    const projectedResult = projectWebMcpToolSuccess("find_ontology_elements", {
+      loadGeneration: 1,
+      matches: [
+        {
+          ontologyElementReference: { kind: "class", iri: "urn:x:A" },
+          facts,
+        },
+      ],
+    });
+    const projectedFacts = projectedResult.toolResult.matches[0].facts;
+
+    expect(Object.getPrototypeOf(projectedFacts)).toBe(Object.prototype);
+    expect(Object.hasOwn(projectedFacts, "__proto__")).toBe(true);
+    const serializedFacts = JSON.parse(JSON.stringify(projectedFacts));
+    expect(Object.keys(serializedFacts).sort()).toEqual(["__proto__", "label"]);
+    expect(
+      Object.getOwnPropertyDescriptor(serializedFacts, "__proto__"),
+    ).toMatchObject({
+      value: "local name",
+    });
   });
 
   test("never carries a model, a graph object, an object URL or SVG text", () => {

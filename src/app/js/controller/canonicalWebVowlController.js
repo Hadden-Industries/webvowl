@@ -10,10 +10,10 @@ import {
   canonicalLoadingMessage,
 } from "./canonicalVowlFailure.js";
 import { createCanonicalVowlSourceAcquisition } from "./canonicalVowlSourceAcquisition.js";
+import { assertCanonicalInputTextByteLimit } from "./canonicalInputByteLimit.js";
 import { applyCanonicalEditorCommand } from "./canonicalVowlEditorCommands.js";
 import {
   createOntologyInspector,
-  boundOntologySearchResult,
   boundOntologyFocusResult,
 } from "./ontologyInspector.js";
 import { createCanonicalSemanticReferences } from "./canonicalVowlInspectionProjector.js";
@@ -34,7 +34,6 @@ import {
   createWebVowlControllerState,
   WebVowlOperationError,
   toPublicWebVowlError,
-  resolveOntologyElementReference,
   ontologyElementReferenceKey,
 } from "./webVowlControllerContracts.js";
 import {
@@ -70,6 +69,25 @@ const idle = {
   temporaryPresentation: null,
   error: null,
 };
+
+const textSourceKinds = new Set(["ontology-text", "vowl-json-text"]);
+
+function snapshotLoadSource(source) {
+  // Preflight the ordinary data fields without evaluating embedding accessors.
+  const kind = Object.getOwnPropertyDescriptor(source ?? {}, "kind");
+  const text =
+    kind?.enumerable && textSourceKinds.has(kind.value)
+      ? Object.getOwnPropertyDescriptor(source, "text")
+      : undefined;
+  const checkedText = text?.enumerable ? text.value : undefined;
+  assertCanonicalInputTextByteLimit(checkedText);
+  const snapshot = structuredClone(source);
+  if (textSourceKinds.has(snapshot?.kind) && snapshot.text !== checkedText) {
+    // A cloned accessor value still needs admission before encoding.
+    assertCanonicalInputTextByteLimit(snapshot.text);
+  }
+  return snapshot;
+}
 
 /** Candidate application owner. It never creates or interprets a legacy model. */
 export function createCanonicalWebVowlController({
@@ -912,10 +930,13 @@ export function createCanonicalWebVowlController({
       const initial = createInitialVisualizationRequest(
         initialVisualization ?? {},
       );
-      const retained = structuredClone(source);
+      lifecycle.check("loadOntology");
+      signal?.throwIfAborted();
+      const retained = snapshotLoadSource(source);
+      // Snapshotting can run embedding accessors that cancel or dispose.
+      const ticket = lifecycle.prepare("loadOntology", { signal });
       cacheObservation?.dispose();
       cacheObservation = undefined;
-      const ticket = lifecycle.prepare("loadOntology", { signal });
       countAdjustment.cancel();
       ticket.prepareScene();
       ticket.accept();
@@ -987,6 +1008,9 @@ export function createCanonicalWebVowlController({
               : new TextEncoder().encode(retained.text);
           request = acquisition.local(bytes, {
             documentIri: retained.documentIri,
+            ...(retained.localSource === true
+              ? { localSource: true, fallbackBaseIri: retained.fallbackBaseIri }
+              : {}),
             format: retained.format,
             fileName: retained.displayName,
           });
@@ -1162,28 +1186,44 @@ export function createCanonicalWebVowlController({
           editorMode: { isEditorMode: editorOptions.isEditorMode },
         });
         loadedSource = retained;
-        const observation = await acquisition.observeCache?.(
-          request.bytes,
-          imports,
-          {
-            readIdentity: () => ({
-              loadGeneration: state.loadGeneration,
-              documentRevision: state.documentRevision,
-            }),
-            onStatus: (cache) =>
-              publish({ source: { ...state.source, cache } }),
-          },
-        );
-        if (observation) {
-          if (
-            disposed ||
-            state.loadGeneration !== accepted.loadGeneration ||
-            state.documentRevision !== accepted.documentRevision
-          ) {
-            observation.dispose();
-          } else {
-            cacheObservation = observation;
-            observation.start();
+        const committed = () =>
+          !disposed &&
+          state.loadGeneration === accepted.loadGeneration &&
+          state.documentRevision === accepted.documentRevision;
+        // The load is committed and published as ready. Cache observation is
+        // best-effort follow-up work: its failure, such as a lazily imported
+        // module removed by a newer deployment, must not reject the load.
+        let observation;
+        try {
+          observation = await acquisition.observeCache?.(
+            request.bytes,
+            imports,
+            {
+              readIdentity: () => ({
+                loadGeneration: state.loadGeneration,
+                documentRevision: state.documentRevision,
+              }),
+              onStatus: (cache) =>
+                publish({ source: { ...state.source, cache } }),
+            },
+          );
+          if (observation) {
+            if (committed()) {
+              cacheObservation = observation;
+              observation.start();
+            } else {
+              observation.dispose();
+            }
+          }
+        } catch {
+          if (observation && cacheObservation === observation) {
+            cacheObservation = undefined;
+          }
+          observation?.dispose();
+          const warning =
+            "Ontology cache status is unavailable. The document remains available.";
+          if (committed() && !state.warnings.includes(warning)) {
+            publish({ warnings: [...state.warnings, warning] });
           }
         }
         return state;
@@ -1421,15 +1461,12 @@ export function createCanonicalWebVowlController({
     },
     findOntologyElements(request) {
       current("findOntologyElements");
-      return boundOntologySearchResult(
-        session.readModel().find({
-          visibleRenderedGraphSnapshot:
-            runtime.readVisibleRenderedGraphSnapshot(),
-          ...request,
-          language: state.view?.language,
-        }),
-        request,
-      );
+      return session.readModel().findPage({
+        visibleRenderedGraphSnapshot:
+          runtime.readVisibleRenderedGraphSnapshot(),
+        ...request,
+        language: state.view?.language,
+      });
     },
     describeOntologyElements(request) {
       current("describeOntologyElements");
@@ -1502,25 +1539,13 @@ export function createCanonicalWebVowlController({
             "The ontology reference belongs to a retired document.",
           );
         }
-        const inspection = session.readOntologyInspection();
-        const references = [
-          "classRecords",
-          "datatypeRecords",
-          "propertyRecords",
-          "individualRecords",
-        ].flatMap((field) =>
-          inspection[field].map((record) => record.ontologyElementReference),
-        );
-        const resolved = resolveOntologyElementReference(
-          ontologyElementReference,
-          references,
-        );
-        occurrences = resolved
+        const key = session
+          .readModel()
+          .resolveReferenceKey(ontologyElementReference);
+        occurrences = key
           ? occurrences.filter((entry) =>
               entry.ontologyElementReferences.some(
-                (reference) =>
-                  ontologyElementReferenceKey(reference) ===
-                  ontologyElementReferenceKey(resolved),
+                (reference) => ontologyElementReferenceKey(reference) === key,
               ),
             )
           : [];

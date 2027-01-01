@@ -197,10 +197,13 @@ export function createRenderedArrangementQuery(request = {}) {
 }
 
 export function resolveRenderedArrangementChanges(snapshot, request) {
-  return createRenderedArrangementRequest(request).changes.map((change) => {
-    const occurrence = snapshot.occurrences.find(
-      (entry) => entry.reference.occurrenceId === change.reference.occurrenceId,
-    );
+  const { changes } = createRenderedArrangementRequest(request);
+  const byId = new Map();
+  for (const occurrence of snapshot.occurrences) {
+    byId.set(occurrence.reference.occurrenceId, occurrence);
+  }
+  return changes.map((change) => {
+    const occurrence = byId.get(change.reference.occurrenceId);
     if (
       change.reference.loadGeneration !== snapshot.loadGeneration ||
       occurrence === undefined

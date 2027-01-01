@@ -1,3 +1,5 @@
+import { assertCanonicalInputTextByteLimit } from "./controller/canonicalInputByteLimit.js";
+
 const DIRECT_INPUT_DISPLAY_NAME = "Direct input";
 
 export function createDirectInputModule({
@@ -14,6 +16,7 @@ export function createDirectInputModule({
 
   // Identify the input syntax; the shared source loader validates the text.
   function directInputSource(suppliedText) {
+    assertCanonicalInputTextByteLimit(suppliedText);
     try {
       const parsedJsonValue = JSON.parse(suppliedText);
       if (

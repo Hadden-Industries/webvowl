@@ -1,7 +1,8 @@
 # Independent OWL mapping seeds
 
 This additive corpus contains 28 authored source inputs, 21 complete expected retained models and 66 mapping-profile runs.
-It is a bounded SLICE-003 seed, not an exhaustive parser/adapter qualification or a stable profile publication. The OWL bytes and normalized models were authored independently before comparing the adapter; the previously reviewed independent A6/B2 producer supplies complete mapped RDF, canonical N-Quads, category IDs and canonical JSON bytes.
+It is a bounded SLICE-003 seed, not an exhaustive parser/adapter qualification or a stable profile publication.
+The OWL bytes and normalized models were authored independently before comparing the adapter; the previously reviewed independent A6/B2 producer supplies complete mapped RDF, canonical N-Quads, category IDs and canonical JSON bytes.
 No product parser, adapter, mapper or projection code supplies expectations.
 
 Use `catalog.mjs` to load these exact active layers:
@@ -35,7 +36,10 @@ The producer is a trusted-fixture encoder, not a complete normalized-source vali
 
 `assert-adapter.mjs` accepts only injected public `fromOwl` and `encode` functions.
 It checks complete bytes, selected profile, result immutability, unchanged input bytes, the recorded resolver contexts, closed warning records and strictly increasing complete-record UTF-8 JCS order.
-Expected diagnostic conditions require exact codes and constructor/restriction identifiers. Text prose and unprescribed warning multiplicity are not golden. An expected `subject` names the IRI that must be identified: A9 makes that output field optional, so an exact delimited IRI in `details` also satisfies the condition. Resolver traversal order and repeated acquisition calls are not asserted; the set of authored-import/importing-document pairs is.
+Expected diagnostic conditions require exact codes and constructor/restriction identifiers.
+Text prose and unprescribed warning multiplicity are not golden.
+An expected `subject` names the IRI that must be identified: A9 makes that output field optional, so an exact delimited IRI in `details` also satisfies the condition.
+Resolver traversal order and repeated acquisition calls are not asserted; the set of authored-import/importing-document pairs is.
 
 `assertion-controls.json` records 67 synthetic successful checker checks and ten rejected mutants, including a constructor-substring counterexample.
 These are checker controls, not executed OWL adapter evidence.
@@ -58,5 +62,6 @@ The explicit `--write-new` creation mode uses exclusive file creation and exact 
 It never overwrites an expectation.
 Historical seed, core and other supplemental indices are unchanged.
 
-`open-cases.json` retains malformed-list/cyclic-expression inputs with required rejection but deliberately unselected stable dispatch. It also records absent syntax, signature-retention and security/resource evidence.
+`open-cases.json` retains malformed-list/cyclic-expression inputs with required rejection but deliberately unselected stable dispatch.
+It also records absent syntax, signature-retention and security/resource evidence.
 These gaps are excluded from active case counts and block a claim of complete SLICE-003 qualification.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/** WebVOWL owns corpus storage and generated-output obligations; the installed
+/** WebVOWL owns corpus storage; the installed
  * public engine owns JSON analysis, CLI handling and guarded source repair.
  */
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -9,13 +9,8 @@ import {
   runJsonQualityCli,
 } from "@hadden-industries/json-quality";
 import { capturedCorpusJson } from "../packages/vowl/scripts/captured-corpus-json.mjs";
-import { GENERATED_ASSET_MANIFEST } from "./generatedAssetCleanup.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
-const requiredGeneratedOutputs = [
-  "deploy/data/*.json",
-  `deploy/${GENERATED_ASSET_MANIFEST}`,
-];
 
 const logicalProviders = () => [
   {
@@ -31,16 +26,12 @@ const logicalProviders = () => [
   },
 ];
 
-/** Fixed repository operation with additive corpus and fresh-output obligations. */
-export function openRepositoryJsonSession({
-  requireGenerated = false,
-  ...options
-} = {}) {
+/** Fixed repository operation with additive corpus obligations. */
+export function openRepositoryJsonSession(options = {}) {
   return openJsonRepositorySession({
     ...options,
     root: repositoryRoot,
     logicalProviders: logicalProviders(),
-    requiredOutputs: requireGenerated ? requiredGeneratedOutputs : [],
   });
 }
 
@@ -48,19 +39,8 @@ if (
   process.argv[1] &&
   pathToFileURL(resolve(process.argv[1])).href === import.meta.url
 ) {
-  let requireGenerated = false;
-  let sourceArguments = false;
-  const args = process.argv.slice(2).filter((argument) => {
-    if (argument === "--") sourceArguments = true;
-    if (!sourceArguments && argument === "--require-generated") {
-      requireGenerated = true;
-      return false;
-    }
-    return true;
-  });
-  process.exitCode = await runJsonQualityCli(args, () => ({
+  process.exitCode = await runJsonQualityCli(process.argv.slice(2), () => ({
     root: repositoryRoot,
     logicalProviders: logicalProviders(),
-    requiredOutputs: requireGenerated ? requiredGeneratedOutputs : [],
   }));
 }

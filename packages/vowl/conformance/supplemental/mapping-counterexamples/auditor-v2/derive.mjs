@@ -17,7 +17,7 @@ const predecessor = {
   },
   provenance: {
     path: "supplemental/mapping-counterexamples/provenance-index.json",
-    sha256: "d3faacaded67d017d8f8d590fea87543e684578764d1a2af6889448e6db8f20c",
+    sha256: "2c55712a6124edccf012ddb9aeb74eec3cedaadf7d70d214e8f6047c97b64ac3",
   },
 };
 await readPinned(predecessor.auditor);

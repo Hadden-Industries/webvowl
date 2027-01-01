@@ -1,9 +1,6 @@
 import Ajv2020 from "ajv/dist/2020.js";
-import { isIri } from "@hyperjump/uri";
-import {
-  parse as parseLanguageTag,
-  stringify as stringifyLanguageTag,
-} from "bcp-47";
+import { isIri } from "./iri.js";
+import { normalizeLanguageTag } from "./languageTag.js";
 import { at, fail } from "./errors.js";
 import { resolveDescriptor, schemaFor } from "./modelContract.js";
 
@@ -93,38 +90,11 @@ function scalar(value, descriptor, pointer, budget) {
       fail("NUMBER_INVALID", pointer);
     }
   } else if (descriptor === "LanguageTag") {
-    // The parser supplies the fixed RFC 5646 grammar. It intentionally does not enforce
-    // duplicate variants/singletons, which A2 also requires for well-formedness.
-    // Round-trip its parsed grammar to detect silently consumed empty private-use suffixes.
-    if (!/^[A-Za-z0-9-]+$/.test(value)) {
+    const normalized = normalizeLanguageTag(value, budget);
+    if (normalized === undefined) {
       fail("LANGUAGE_TAG_INVALID", pointer);
     }
-    let warning = false;
-    const parsed = parseLanguageTag(value, {
-      normalize: false,
-      warning: () => {
-        warning = true;
-      },
-    });
-    const variants = parsed.variants.map(asciiLower);
-    const singletons = parsed.extensions.map((extension) =>
-      asciiLower(extension.singleton),
-    );
-    if (
-      warning ||
-      asciiLower(stringifyLanguageTag(parsed)) !== asciiLower(value) ||
-      !(
-        parsed.language ||
-        parsed.regular ||
-        parsed.irregular ||
-        parsed.privateuse.length
-      ) ||
-      new Set(variants).size !== variants.length ||
-      new Set(singletons).size !== singletons.length
-    ) {
-      fail("LANGUAGE_TAG_INVALID", pointer);
-    }
-    return asciiLower(value);
+    return normalized;
   } else if (descriptor === "LanguageRange") {
     if (!/^(\*|[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*)$/.test(value)) {
       fail("LANGUAGE_RANGE_INVALID", pointer);

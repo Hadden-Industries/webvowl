@@ -9,41 +9,31 @@ export function createSearchMenu({
   webVowlController,
 } = {}) {
   const searchMenu = {};
-  let focusableElementCountsBySearchEntry = [];
+  let suggestions = [];
   let hasVisualizationFocus = false;
-  let dictionary = [];
-  let entryNames = [];
   let searchLineEdit;
-  let mergedStringsList;
-  let mergedIdList;
   const maxEntries = 6;
   let inputText;
   let menuEnabled = true;
   let locateAvailable = false;
 
-  let results = [];
-  let resultID = [];
   const c_locate = documentObject.getElementById("locateSearchResult");
   const listbox = documentObject.getElementById("search-results-listbox");
 
   // The controller owns element identity and visibility, so the dropdown is
   // built from what it reports rather than from the renderer's own dictionary.
-  function loadSearchResultsForQuery(queryText) {
-    mergedStringsList = [];
-    mergedIdList = [];
-    focusableElementCountsBySearchEntry = [];
-    dictionary = [];
-    entryNames = [];
-    if (webVowlController === undefined || queryText.length === 0) {
+  function createSearchEntries() {
+    inputText = searchLineEdit.value;
+    suggestions = [];
+    if (webVowlController === undefined || inputText.length === 0) {
       return;
     }
 
     let searchResult;
     try {
-      // The reader sees every match, as before; bounding belongs to the agent
-      // protocol rather than to this control.
+      // Later matches can share a label with the first six suggestions.
       searchResult = webVowlController.findOntologyElements({
-        query: queryText,
+        query: inputText,
       });
     } catch {
       // No ontology is loaded, so there is nothing to offer.
@@ -51,25 +41,22 @@ export function createSearchMenu({
     }
 
     const groupsByLabel = new Map();
-    for (const ontologyElementMatch of searchResult.matches) {
-      const group = groupsByLabel.get(ontologyElementMatch.displayLabel) ?? {
-        references: [],
-        focusableCount: 0,
-      };
-      group.references.push(ontologyElementMatch.ontologyElementReference);
-      if (ontologyElementMatch.isFocusable) {
+    for (const match of searchResult.matches) {
+      const { displayLabel } = match;
+      let group = groupsByLabel.get(displayLabel);
+      if (!group) {
+        if (groupsByLabel.size === maxEntries) {
+          continue;
+        }
+        group = { displayLabel, references: [], focusableCount: 0 };
+        groupsByLabel.set(displayLabel, group);
+      }
+      group.references.push(match.ontologyElementReference);
+      if (match.isFocusable) {
         group.focusableCount += 1;
       }
-      groupsByLabel.set(ontologyElementMatch.displayLabel, group);
     }
-
-    for (const [displayLabel, group] of groupsByLabel) {
-      mergedStringsList.push(displayLabel);
-      mergedIdList.push(group.references);
-      focusableElementCountsBySearchEntry.push(group.focusableCount);
-      dictionary.push(displayLabel);
-      entryNames.push(displayLabel);
-    }
+    suggestions = [...groupsByLabel.values()];
   }
 
   function setLocateButtonState(enabled) {
@@ -128,9 +115,6 @@ export function createSearchMenu({
   }
 
   searchMenu.setup = function () {
-    // clear dictionary;
-    dictionary = [];
-
     portalSearchResults();
 
     setLocateButtonState(false);
@@ -367,18 +351,7 @@ export function createSearchMenu({
         htmlCollection[0].remove();
       }
     }
-    results = [];
-    resultID = [];
-  }
-
-  function createSearchEntries() {
-    inputText = searchLineEdit.value;
-    // The controller already matched the query, so every entry is a result.
-    loadSearchResultsForQuery(inputText);
-    for (let i = 0; i < dictionary.length; i++) {
-      results.push(dictionary[i]);
-      resultID.push(i);
-    }
+    suggestions = [];
   }
 
   function highlightQueryMatch(fullText, query) {
@@ -440,34 +413,27 @@ export function createSearchMenu({
     }
     // The controller ranks matches by relevance (exact label, then prefix,
     // then containment), so the dropdown presents them in that order.
-    const newResults = [...results];
-    const newResultsIds = [...resultID];
-
-    let i;
-    let numEntries = newResults.length;
-    if (numEntries > maxEntries) {
-      numEntries = maxEntries;
-    }
-
-    for (i = 0; i < numEntries; i++) {
+    for (const [i, suggestion] of suggestions.entries()) {
+      const {
+        displayLabel: rawTitle,
+        references: entries,
+        focusableCount: visible,
+      } = suggestion;
       const optionId = "search-option-" + i;
       const testEntry = documentObject.createElement("li");
       testEntry.setAttribute("id", optionId);
       testEntry.setAttribute("role", "option");
       testEntry.setAttribute("aria-selected", "false");
-      testEntry.setAttribute("elementID", newResultsIds[i]);
-      testEntry.onclick = handleClick(newResultsIds[i]);
+      testEntry.setAttribute("elementID", i);
+      testEntry.onclick = handleClick(i);
       testEntry.setAttribute("class", "search-option");
 
-      const entries = mergedIdList[newResultsIds[i]];
       const eLen = entries.length;
 
       const referenceKeyOf = (elementReference) =>
         elementReference.iri ?? elementReference.localId;
       const el0 = referenceKeyOf(entries[0]);
       let allSame = true;
-      const visible =
-        focusableElementCountsBySearchEntry[newResultsIds[i]] ?? 0;
       const reveal =
         visible < eLen
           ? webVowlController.getOntologyNeighborhoodRevealPlan?.(entries)
@@ -479,7 +445,6 @@ export function createSearchMenu({
         }
       }
 
-      const rawTitle = newResults[i];
       const queryStr = searchLineEdit.value;
       const resultLabel = highlightQueryMatch(rawTitle, queryStr);
       resultLabel.id = `${optionId}-label`;
@@ -665,8 +630,15 @@ export function createSearchMenu({
       event.stopPropagation();
     }
     const id = parseInt(elementId, 10);
-    const correspondingIds = mergedIdList[id];
-    const autoComStr = entryNames[id];
+    const suggestion = suggestions[id];
+    if (!suggestion) {
+      return;
+    }
+    const {
+      references: correspondingIds,
+      displayLabel: autoComStr,
+      focusableCount,
+    } = suggestion;
     if (searchLineEdit) {
       searchLineEdit.value = autoComStr;
     }
@@ -674,39 +646,34 @@ export function createSearchMenu({
 
     // Locating is offered only when at least one match is actually drawn,
     // which is what the controller reports through isFocusable.
-    setLocateButtonState((focusableElementCountsBySearchEntry[id] ?? 0) > 0);
-    if (correspondingIds) {
-      if (
-        (focusableElementCountsBySearchEntry[id] ?? 0) ===
-        correspondingIds.length
-      ) {
-        searchMenu.focusOntologyElements(correspondingIds);
-      } else if (
-        webVowlController.getOntologyNeighborhoodRevealPlan?.(correspondingIds)
-          ?.canReveal
-      ) {
-        runVisualizationControlAction(async () => {
-          const result = await webVowlController.revealOntologyNeighborhood({
-            ontologyElementReferences: correspondingIds,
-          });
-          if (result.status === "revealed") {
-            return;
-          }
-          const status = documentObject.getElementById(
-            "visualizationActionStatus",
+    setLocateButtonState(focusableCount > 0);
+    if (focusableCount === correspondingIds.length) {
+      searchMenu.focusOntologyElements(correspondingIds);
+    } else if (
+      webVowlController.getOntologyNeighborhoodRevealPlan?.(correspondingIds)
+        ?.canReveal
+    ) {
+      runVisualizationControlAction(async () => {
+        const result = await webVowlController.revealOntologyNeighborhood({
+          ontologyElementReferences: correspondingIds,
+        });
+        if (result.status === "revealed") {
+          return;
+        }
+        const status = documentObject.getElementById(
+          "visualizationActionStatus",
+        );
+        if (status) {
+          delete status.dataset.presentationKind;
+          status.textContent = describeUnavailableSearchResults(
+            result.reason,
+            correspondingIds,
           );
-          if (status) {
-            delete status.dataset.presentationKind;
-            status.textContent = describeUnavailableSearchResults(
-              result.reason,
-              correspondingIds,
-            );
-            status.hidden = false;
-          }
-        }, documentObject);
-      } else if ((focusableElementCountsBySearchEntry[id] ?? 0) > 0) {
-        searchMenu.focusOntologyElements(correspondingIds);
-      }
+          status.hidden = false;
+        }
+      }, documentObject);
+    } else if (focusableCount > 0) {
+      searchMenu.focusOntologyElements(correspondingIds);
     }
     if (autoComStr !== inputText) {
       handleAutoCompletion();
@@ -720,13 +687,7 @@ export function createSearchMenu({
     }
     setLocateButtonState(false);
     updateClearButtonVisibility();
-    if (listbox) {
-      const htmlCollection = listbox.children;
-      const numEntries = htmlCollection.length;
-      for (let i = 0; i < numEntries; i++) {
-        htmlCollection[0].remove();
-      }
-    }
+    clearSearchEntries();
   };
 
   searchMenu.setMenuMode = function (enabled) {

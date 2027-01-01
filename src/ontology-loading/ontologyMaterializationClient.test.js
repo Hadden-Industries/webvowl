@@ -26,6 +26,10 @@ const example = (id) =>
 const origin = fixtures.serviceOrigin;
 const source = example("A-resolution").requestedDocumentIri;
 const encoder = new TextEncoder();
+const digest = (domain, value) =>
+  createHash("sha256")
+    .update(`hadden-ontology-cache/${domain}/v1\n${canonicalize(value)}`)
+    .digest("hex");
 
 function harness({
   mutate,
@@ -111,6 +115,108 @@ test("static hit verifies the complete chain, exact bytes and origin parser cont
     expect(options.credentials).toBe("omit");
     expect(options.redirect).toBe("error");
   }
+});
+
+test("an approved version-2 parser build completes normal lookup and changed evidence fails", async () => {
+  let policy;
+  const h = harness({
+    mutate(records, { currentBinding }) {
+      const resolution = records.get(currentBinding.resolutionIri);
+      policy = records.get(resolution.loaderPolicyIri);
+      const validation = records.get(resolution.validationIri);
+
+      policy.schemaVersion = 2;
+      policy.policy.owlapiArtifact = {
+        packageName: "@hadden-industries/owlapi",
+        packageVersion: "0.1.0",
+        installedClosureSha256: "a".repeat(64),
+        runtimeTarget: "node-24.0.0-linux-arm64",
+      };
+      policy.loaderProfileFingerprint = digest("loader-policy", policy.policy);
+      resolution.loaderProfileFingerprint = policy.loaderProfileFingerprint;
+      resolution.loaderPolicyIri = `${origin}/ontology/cache/policies/sha256/${policy.loaderProfileFingerprint}.json`;
+      resolution.owlapiArtifactIdentity = digest(
+        "parser-artifact",
+        policy.policy.owlapiArtifact,
+      );
+      Object.assign(validation.identityInputs, {
+        loaderProfileFingerprint: resolution.loaderProfileFingerprint,
+        owlapiArtifactIdentity: resolution.owlapiArtifactIdentity,
+      });
+      validation.validationIdentity = digest(
+        "document-validation",
+        validation.identityInputs,
+      );
+      resolution.validationIdentity = validation.validationIdentity;
+      resolution.validationIri = `${origin}/ontology/cache/validations/sha256/${validation.validationIdentity}.json`;
+      const { resolutionIdentity: legacyIdentity, ...input } = resolution;
+      resolution.resolutionIdentity = digest("resolution", input);
+      expect(resolution.resolutionIdentity).not.toBe(legacyIdentity);
+      Object.assign(currentBinding, {
+        validationIdentity: resolution.validationIdentity,
+        validationIri: resolution.validationIri,
+        resolutionIdentity: resolution.resolutionIdentity,
+        resolutionIri: `${origin}/ontology/cache/resolutions/sha256/${resolution.resolutionIdentity}.json`,
+      });
+      records.set(resolution.loaderPolicyIri, policy);
+      records.set(resolution.validationIri, validation);
+      records.set(currentBinding.resolutionIri, resolution);
+    },
+  });
+  await expect(h.client.lookup(source)).resolves.toMatchObject({
+    bytes: encoder.encode(fixtures.ontologySource.utf8Text),
+    documentIri: fixtures.ontologySource.parserDocumentIri,
+  });
+
+  const unapproved = createOntologyMaterializationClient({
+    ...h.options,
+    approvedPolicyFingerprints: [
+      example("loader-policy").loaderProfileFingerprint,
+    ],
+  });
+  await expect(unapproved.lookup(source)).rejects.toHaveProperty(
+    "code",
+    "CACHE_POLICY_UNSUPPORTED",
+  );
+
+  policy.policy.owlapiArtifact.installedClosureSha256 = "b".repeat(64);
+  const changedEvidence = createOntologyMaterializationClient(h.options);
+  await expect(changedEvidence.lookup(source)).rejects.toHaveProperty(
+    "code",
+    "CACHE_PROTOCOL_INVALID",
+  );
+});
+
+test("a self-consistent request variant must also match the pinned loader policy", async () => {
+  const resolution = example("A-resolution");
+  const { resolutionIdentity: originalIdentity, ...projection } = resolution;
+  projection.requestVariant.accept = "application/rdf+xml";
+  projection.requestVariantFingerprint = digest(
+    "request-variant",
+    projection.requestVariant,
+  );
+  const resolutionIdentity = digest("resolution", projection);
+  const substituted = { ...projection, resolutionIdentity };
+  expect(resolutionIdentity).not.toBe(originalIdentity);
+  expect(validateOntologyCacheRecord("resolution", substituted)).toEqual(
+    substituted,
+  );
+
+  const { client, fetchImpl } = harness({
+    mutate(records, { currentBinding }) {
+      records.delete(currentBinding.resolutionIri);
+      currentBinding.resolutionIdentity = resolutionIdentity;
+      currentBinding.resolutionIri = `${origin}/ontology/cache/resolutions/sha256/${resolutionIdentity}.json`;
+      records.set(currentBinding.resolutionIri, substituted);
+    },
+  });
+  await expect(client.lookup(source)).rejects.toHaveProperty(
+    "code",
+    "CACHE_PROTOCOL_INVALID",
+  );
+  const requested = fetchImpl.mock.calls.map(([url]) => url);
+  expect(requested).toContain(resolution.loaderPolicyIri);
+  expect(requested).not.toContain(resolution.artifactIri);
 });
 
 test("retained binding selection verifies immutable bytes and cannot be supplied by a caller clone", async () => {
@@ -465,10 +571,17 @@ test.each(["waiter", "owner"])(
     }
     const reason = new Error("cancel this caller");
     (cancelled === "owner" ? owner : waiter).abort(reason);
+    let timer;
     try {
-      for (let index = 0; index < 50 && !secondSettled; index++) {
-        await new Promise(setImmediate);
-      }
+      // The shared read is never released before this check, so settling at
+      // all proves independence. Policy verification uses asynchronous
+      // digests, so bound the wait in time rather than in event-loop turns.
+      await Promise.race([
+        secondOutcome,
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, 2000);
+        }),
+      ]);
       expect(secondSettled).toBe(true);
       const [result] = await secondOutcome;
       if (cancelled === "waiter") {
@@ -483,6 +596,7 @@ test.each(["waiter", "owner"])(
         });
       }
     } finally {
+      clearTimeout(timer);
       release();
       owner.abort();
       waiter.abort();
@@ -1060,6 +1174,86 @@ test.each([
       timer.mockRestore();
       random.mockRestore();
     }
+  },
+);
+
+test.each([
+  ["an absent", {}, [800, 1600, 3200, 6400, 8000]],
+  ["an unparseable", { "retry-after": "soon" }, [800, 1600, 3200, 6400, 8000]],
+  [
+    "a past-date",
+    { "retry-after": "Wed, 21 Oct 2015 07:28:00 GMT" },
+    [100, 200, 400, 800, 1600],
+  ],
+])(
+  "pending polling with %s Retry-After backs off and reaches the artifact",
+  async (_label, hintHeaders, expectedDelays) => {
+    const pending = example("pending-materialization");
+    const originalTimer = globalThis.setTimeout;
+    const delays = [];
+    const timer = jest
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation((callback, milliseconds) => {
+        delays.push(milliseconds);
+        return originalTimer(callback, 0);
+      });
+    const random = jest.spyOn(Math, "random").mockReturnValue(0);
+    let polls = 0;
+    try {
+      const { client, fetchImpl } = harness({
+        api({ url, options, response, pointer }) {
+          if (options.method !== "POST" && ++polls === expectedDelays.length) {
+            return response(
+              encoder.encode(fixtures.ontologySource.utf8Text),
+              `${pointer.currentBinding.artifactIri}?source=${pointer.sourceKey}&binding=${pointer.currentBinding.resolutionIdentity}`,
+            );
+          }
+          return response(JSON.stringify(pending), url, 202, {
+            "content-type": "application/json",
+            location: pending.statusIri,
+            ...hintHeaders,
+          });
+        },
+      });
+      expect((await client.materialize(source)).documentIri).toBe(
+        fixtures.ontologySource.parserDocumentIri,
+      );
+      expect(delays).toEqual(expectedDelays);
+      expect(
+        fetchImpl.mock.calls.filter(([, options]) => options.method === "POST"),
+      ).toHaveLength(1);
+    } finally {
+      timer.mockRestore();
+      random.mockRestore();
+    }
+  },
+);
+
+test.each([
+  ["a numeric hint beyond the deadline", { "retry-after": "61" }],
+  ["an absent hint", {}],
+])(
+  "pending polling still stops at the deadline with %s",
+  async (_label, hintHeaders) => {
+    const pending = example("pending-materialization");
+    const { options, fetchImpl } = harness({
+      api({ url, response }) {
+        return response(JSON.stringify(pending), url, 202, {
+          "content-type": "application/json",
+          location: pending.statusIri,
+          ...hintHeaders,
+        });
+      },
+    });
+    const client = createOntologyMaterializationClient({
+      ...options,
+      deadlineMs: 500,
+    });
+    await expect(client.materialize(source)).rejects.toHaveProperty(
+      "code",
+      "CACHE_PENDING",
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   },
 );
 

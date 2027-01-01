@@ -7,11 +7,11 @@ import { syncPythonProjections } from "./pythonTarget.mjs";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-export function runRepositoryPython(
-  args,
-  { root = repositoryRoot, platform = process.platform } = {},
-) {
-  if (args.includes("ruff")) syncPythonProjections({ root });
+/** Resolve the checkout's Python before starting an isolated child. */
+export function repositoryPythonExecutable({
+  root = repositoryRoot,
+  platform = process.platform,
+} = {}) {
   const executable = join(
     root,
     ".venv",
@@ -22,6 +22,15 @@ export function runRepositoryPython(
       "Repository .venv is missing; run npm run setup:development.",
     );
   }
+  return executable;
+}
+
+export function runRepositoryPython(
+  args,
+  { root = repositoryRoot, platform = process.platform } = {},
+) {
+  if (args.includes("ruff")) syncPythonProjections({ root });
+  const executable = repositoryPythonExecutable({ root, platform });
   if (!args.length) {
     throw new Error("Provide a repository Python script or module arguments.");
   }

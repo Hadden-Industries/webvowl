@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
+import { OWLOntologyLoaderConfiguration } from "owlapi/model";
+import { assertCanonicalInputTextByteLimit } from "./controller/canonicalInputByteLimit.js";
 
 // Interface modules collaborate through the application registry.
 const registeredUiModulesForTest = new Map();
@@ -24,12 +26,25 @@ beforeAll(async () => {
     TextEncoder,
     console,
     document: undefined,
+    JSON,
   });
   const sourceModule = new SourceTextModule(
     readFileSync(fileURLToPath(moduleUrl), "utf8"),
     { context: directInputModuleContext, identifier: moduleUrl.href },
   );
   await sourceModule.link((specifier) => {
+    if (specifier === "./controller/canonicalInputByteLimit.js") {
+      return new SyntheticModule(
+        ["assertCanonicalInputTextByteLimit"],
+        function provideCanonicalInputTextLimit() {
+          this.setExport(
+            "assertCanonicalInputTextByteLimit",
+            assertCanonicalInputTextByteLimit,
+          );
+        },
+        { context: directInputModuleContext, identifier: specifier },
+      );
+    }
     if (specifier === "./controller/webVowlControllerContracts.js") {
       return new SourceTextModule(
         readFileSync(new URL(specifier, moduleUrl), "utf8"),
@@ -196,6 +211,31 @@ describe("direct ontology input controls", () => {
     expect(requestedLoads[0].source.text).toBe(
       controls.get("#directInputTextArea").value,
     );
+  });
+
+  test("fallback direct input refuses the native byte limit before JSON identification", async () => {
+    const text = '{"header":"' + "é".repeat(60) + '"}';
+    const defaults = OWLOntologyLoaderConfiguration.defaults();
+    expect(text.length).toBeLessThan(100);
+    expect(new TextEncoder().encode(text).byteLength).toBeGreaterThan(100);
+    const limit = jest
+      .spyOn(OWLOntologyLoaderConfiguration, "defaults")
+      .mockReturnValue({ ...defaults, maxInputBytes: 100 });
+    const parse = jest.spyOn(JSON, "parse");
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      controls.get("#directInputTextArea").value = text;
+      await directInputModule.loadPastedDocument();
+      expect(parse).not.toHaveBeenCalledWith(text);
+      expect(webVowlController.loadOntology).not.toHaveBeenCalled();
+      expect(controls.get("#Error_onLoad").textContent).toMatch(
+        /input byte limit/u,
+      );
+    } finally {
+      warn.mockRestore();
+      parse.mockRestore();
+      limit.mockRestore();
+    }
   });
 
   test("disposal detaches both owned click listeners and is idempotent", () => {

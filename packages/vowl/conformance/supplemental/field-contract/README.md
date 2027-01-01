@@ -32,7 +32,12 @@ The separate [semantic inventory](semantic-inventory.json) has 437 obligations: 
 Every canonical closed record/variant has decoder required, forbidden and type witnesses; discriminator families, the narrower Literal union, exact profile strings, profile/state coupling, lexical-domain positions and listed precedence cases have explicit entries.
 Five further [stage overlaps](semantic-overlap-manifest.json) were independently authored after review feedback.
 
-Positive camera zoom has a pending stage/code interpretation conflict. The frozen semantic manifest expects `ARTIFACT_INCOMPLETE` for zero and negative zoom from A7's stage-7 camera invariants. An independent protocol reviewer reads B3's greater-than-zero constraint as a stage-4 scalar domain with `NUMBER_INVALID`. The reference/ID/projection-plus-zero-zoom overlaps depend on the same question. Both readings and the original expectations remain visible pending an explicit normative decision; implementation behavior alone does not decide them. The three prior lexical/direction questions remain in the [historical review supplement](../review-resolution-v1/review-resolution.json).
+Positive camera zoom has a pending stage/code interpretation conflict.
+The frozen semantic manifest expects `ARTIFACT_INCOMPLETE` for zero and negative zoom from A7's stage-7 camera invariants.
+An independent protocol reviewer reads B3's greater-than-zero constraint as a stage-4 scalar domain with `NUMBER_INVALID`.
+The reference/ID/projection-plus-zero-zoom overlaps depend on the same question.
+Both readings and the original expectations remain visible pending an explicit normative decision; implementation behavior alone does not decide them.
+The three prior lexical/direction questions remain in the [historical review supplement](../review-resolution-v1/review-resolution.json).
 
 The [mapping pair inventory](mapping-injectivity-inventory.json) is intentionally separate.
 Excluding 66 primary handle positions and classifying five serialized-envelope mirrors separately leaves 343 retained source-field positions.

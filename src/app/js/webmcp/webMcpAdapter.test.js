@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, jest, test } from "@jest/globals";
+import { canonicalControllerHarness } from "../../test/canonicalControllerHarness.js";
 
 let registerWebMcpTools;
 
@@ -45,13 +46,31 @@ function createControllerDouble(overrides = {}) {
   };
 }
 
-function createRegistrationHost({ registerTool, modelContext } = {}) {
+function createRegistrationHost({
+  registerTool,
+  modelContext,
+  beforeAccept,
+  onWithdrawal,
+} = {}) {
   const registeredToolDefinitions = [];
   const registrationOptions = [];
+  const activeTools = new Map();
   const defaultRegisterTool = jest.fn(
     async (toolDefinition, registrationOption) => {
       registeredToolDefinitions.push(toolDefinition);
       registrationOptions.push(registrationOption);
+      await beforeAccept?.(toolDefinition);
+      const { signal } = registrationOption;
+      signal.throwIfAborted();
+      activeTools.set(toolDefinition.name, toolDefinition);
+      signal.addEventListener(
+        "abort",
+        () => {
+          activeTools.delete(toolDefinition.name);
+          onWithdrawal?.(toolDefinition);
+        },
+        { once: true },
+      );
     },
   );
   // `null` means the document has no modelContext at all, which is what an
@@ -69,6 +88,7 @@ function createRegistrationHost({ registerTool, modelContext } = {}) {
   windowObject.top = windowObject;
   return {
     documentObject,
+    activeTools,
     registeredToolDefinitions,
     registrationOptions,
     registerTool: registerTool ?? defaultRegisterTool,
@@ -76,7 +96,7 @@ function createRegistrationHost({ registerTool, modelContext } = {}) {
   };
 }
 
-async function registerToolsForTest(overrides = {}) {
+function startToolsForTest(overrides = {}) {
   const registrationHost = createRegistrationHost(overrides.host ?? {});
   const controller = createControllerDouble(overrides.controller ?? {});
   const consoleWarnings = [];
@@ -87,7 +107,6 @@ async function registerToolsForTest(overrides = {}) {
     windowObject: registrationHost.windowObject,
     ...(overrides.registrationOverrides ?? {}),
   });
-  await webMcpRegistration.whenRegistered;
   return {
     ...registrationHost,
     consoleWarnings,
@@ -95,6 +114,16 @@ async function registerToolsForTest(overrides = {}) {
     webMcpRegistration,
   };
 }
+
+async function registerToolsForTest(overrides) {
+  const fixture = startToolsForTest(overrides);
+  await fixture.webMcpRegistration.whenRegistered;
+  return fixture;
+}
+
+const sampleLoad = {
+  source: { kind: "vowl-json-url", url: "https://example.test/m.json" },
+};
 
 describe("WebMCP tool registration", () => {
   test("registers every tool once on a supported top-level page", async () => {
@@ -155,7 +184,11 @@ describe("WebMCP tool registration", () => {
 
     const webMcpRegistration = registerWebMcpTools({
       controller: createControllerDouble(),
-      documentObject: registrationHost.documentObject,
+      documentObject: {
+        get modelContext() {
+          throw new Error("Embedded pages must leave the host untouched.");
+        },
+      },
       windowObject: registrationHost.windowObject,
     });
     await webMcpRegistration.whenRegistered;
@@ -326,6 +359,202 @@ describe("WebMCP registration lifetime", () => {
       webMcpRegistration.dispose();
       webMcpRegistration.dispose();
     }).not.toThrow();
+  });
+
+  test("a later refusal withdraws the prefix and fences callbacks before host cleanup", async () => {
+    const loadOntology = jest.fn(async () => ({ loadGeneration: 2 }));
+    const cleanupCalls = [];
+    let shouldReject = true;
+    const fixture = await registerToolsForTest({
+      controller: { loadOntology },
+      host: {
+        beforeAccept(definition) {
+          if (shouldReject && definition.name === "find_ontology_elements") {
+            throw new Error("Refused " + "x".repeat(300));
+          }
+        },
+        onWithdrawal(definition) {
+          if (definition.name === "load_ontology") {
+            cleanupCalls.push(definition.execute(sampleLoad));
+          }
+        },
+      },
+    });
+    expect(fixture.registeredToolDefinitions.map(({ name }) => name)).toEqual(
+      EXPECTED_TOOL_NAMES.slice(0, 4),
+    );
+    expect(fixture.activeTools.size).toBe(0);
+    expect(
+      fixture.registrationOptions.every(({ signal }) => signal.aborted),
+    ).toBe(true);
+    expect(fixture.consoleWarnings).toEqual([
+      "WebVOWL could not register its agent tools: Refused " + "x".repeat(192),
+    ]);
+    expect(fixture.webMcpRegistration.isAvailable).toBe(false);
+    expect(fixture.webMcpRegistration.availabilityReason).toBe(
+      "registration-failed",
+    );
+    expect(cleanupCalls).toHaveLength(1);
+    expect(await cleanupCalls[0]).toMatchObject({
+      isSuccess: false,
+      error: { code: "TOOL_FAILED" },
+    });
+    expect(
+      await fixture.registeredToolDefinitions[0].execute(sampleLoad),
+    ).toMatchObject({ isSuccess: false });
+    expect(loadOntology).not.toHaveBeenCalled();
+
+    expect(await fixture.controller.loadOntology(sampleLoad)).toEqual({
+      loadGeneration: 2,
+    });
+    shouldReject = false;
+    const next = await registerToolsForTest({
+      controller: { loadOntology },
+      host: { modelContext: fixture.documentObject.modelContext },
+    });
+    try {
+      expect(next.webMcpRegistration.isAvailable).toBe(true);
+      expect(fixture.activeTools.size).toBe(EXPECTED_TOOL_NAMES.length);
+      expect(
+        await fixture.activeTools.get("load_ontology").execute(sampleLoad),
+      ).toMatchObject({ isSuccess: true });
+      expect(
+        await fixture.registeredToolDefinitions[0].execute(sampleLoad),
+      ).toMatchObject({ isSuccess: false });
+      expect(loadOntology).toHaveBeenCalledTimes(2);
+    } finally {
+      next.webMcpRegistration.dispose();
+      fixture.webMcpRegistration.dispose();
+    }
+  });
+
+  test("a rejected host registration leaves ordinary controller loads usable", async () => {
+    const application = await canonicalControllerHarness();
+    const fixture = await registerToolsForTest({
+      controller: application.controller,
+      host: {
+        beforeAccept({ name }) {
+          if (name === "get_ontology_summary") {
+            throw new Error("Partial fixture refusal");
+          }
+        },
+      },
+    });
+    try {
+      expect(fixture.activeTools.size).toBe(0);
+      expect(application.controller.getState()).toMatchObject({
+        status: "ready",
+        loadGeneration: 1,
+      });
+      await expect(
+        application.load("urn:ordinary-after-registration-refusal"),
+      ).resolves.toMatchObject({
+        status: "ready",
+        loadGeneration: 2,
+      });
+    } finally {
+      fixture.webMcpRegistration.dispose();
+      application.controller.dispose();
+    }
+  });
+
+  test.each([false, true])(
+    "fences a prefix before readiness and retires during a pending registration (rejects=%s)",
+    async (rejects) => {
+      const entered = Promise.withResolvers();
+      const pending = Promise.withResolvers();
+      const loadOntology = jest.fn(async () => ({ loadGeneration: 2 }));
+      const fixture = startToolsForTest({
+        controller: { loadOntology },
+        host: {
+          beforeAccept(definition) {
+            if (definition.name === "get_ontology_summary") {
+              entered.resolve();
+              return pending.promise;
+            }
+          },
+        },
+      });
+      try {
+        await entered.promise;
+        const stale = fixture.activeTools.get("load_ontology");
+        expect(stale).toBeDefined();
+        expect(fixture.webMcpRegistration.isAvailable).toBe(false);
+        expect(await stale.execute(sampleLoad)).toMatchObject({
+          isSuccess: false,
+        });
+        fixture.webMcpRegistration.dispose();
+        fixture.webMcpRegistration.dispose();
+        expect(fixture.activeTools.size).toBe(0);
+        expect(await stale.execute(sampleLoad)).toMatchObject({
+          isSuccess: false,
+        });
+        if (rejects) {
+          pending.reject(new Error("Pending host was retired"));
+        } else {
+          pending.resolve();
+        }
+        await fixture.webMcpRegistration.whenRegistered;
+        expect(fixture.webMcpRegistration.isAvailable).toBe(false);
+        expect(fixture.webMcpRegistration.availabilityReason).toBe(
+          "unsupported",
+        );
+        expect(fixture.consoleWarnings).toEqual([]);
+        expect(fixture.registerTool).toHaveBeenCalledTimes(3);
+        expect(loadOntology).not.toHaveBeenCalled();
+      } finally {
+        pending.resolve();
+        fixture.webMcpRegistration.dispose();
+        await fixture.webMcpRegistration.whenRegistered;
+      }
+    },
+  );
+
+  test("accepted calls keep independent cancellation across adapter retirement", async () => {
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const signals = [];
+    const registration = await registerToolsForTest({
+      controller: {
+        async setVisualizationView(_request, { signal }) {
+          signals.push(signal);
+          if (signals.length === 2) {
+            entered.resolve();
+          }
+          if (signals.length <= 2) {
+            await release.promise;
+          }
+          signal.throwIfAborted();
+          return { loadGeneration: 1 };
+        },
+      },
+    });
+    const execute = registration.activeTools.get(
+      "set_visualization_view",
+    ).execute;
+    const first = new AbortController();
+    const second = new AbortController();
+    const calls = [
+      execute({ layout: "pause" }, { signal: first.signal }),
+      execute({ layout: "resume" }, { signal: second.signal }),
+    ];
+    try {
+      await entered.promise;
+      first.abort();
+      registration.webMcpRegistration.dispose();
+      expect(signals).toEqual([first.signal, second.signal]);
+      expect(second.signal.aborted).toBe(false);
+      expect(
+        await execute({ layout: "resume" }, { signal: second.signal }),
+      ).toMatchObject({ isSuccess: false });
+      release.resolve();
+      await expect(calls[0]).resolves.toMatchObject({ isSuccess: false });
+      await expect(calls[1]).resolves.toMatchObject({ isSuccess: true });
+    } finally {
+      release.resolve();
+      registration.webMcpRegistration.dispose();
+      await Promise.allSettled(calls);
+    }
   });
 
   test("aborts a pending registration when the page disposes first", async () => {

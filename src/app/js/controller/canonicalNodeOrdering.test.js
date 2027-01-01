@@ -64,6 +64,36 @@ test("hand-authored star, chain and disconnected fairness counterexamples", () =
   // sqrt(4):sqrt(1) first gives two large-component nodes then the isolate.
   // Equal weights give the isolate second; proportional weights give it fifth.
 });
+test("filtered singletons use display keys even when only self-loops survive", () => {
+  const { occurrences, identity } = graph(
+    ["a", "b", "c"],
+    [
+      ["a", "a"],
+      ["a", "c"],
+    ],
+  );
+  identity.correspondence[0].current = "z";
+  const order = rankCanonicalNodeOccurrences(occurrences, ["edge1"], identity);
+  expect(order).toEqual(["b", "c", "a"]);
+  expect(Object.isFrozen(order)).toBe(true);
+});
+
+test("reinserted component heads keep exact priority ties and the smallest component key", () => {
+  // Two stars and an isolate have weights 3, 2 and 1. After i, m, a
+  // all three priorities tie, ordered by the component keys a, j and n.
+  const { occurrences, identity } = graph(
+    [..."nmlkjihgfedcba"],
+    [
+      ...[..."abcdefgh"].map((id) => ["i", id]),
+      ...[..."jkl"].map((id) => ["m", id]),
+      ["n", "n"],
+    ],
+  );
+  const order = rankCanonicalNodeOccurrences(occurrences, [], identity);
+  expect(order).toEqual([..."imabjnckdelfgh"]);
+  expect(Object.isFrozen(order)).toBe(true);
+});
+
 test("enumerate every simple four-node graph and every prefix without production oracles", () => {
   const ids = ["a", "b", "c", "d"];
   const pairs = ids.flatMap((a, i) => ids.slice(i + 1).map((b) => [a, b]));

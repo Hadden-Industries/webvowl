@@ -3,6 +3,7 @@ import { OWLOntologyLoaderConfiguration } from "owlapi/model";
 import { WebVowlImportResolver } from "./importResolver.js";
 import { ONTOLOGY_CACHE_CONFIGURATION } from "../../../ontology-loading/ontologyLoadingConfiguration.js";
 import { waitForOntologyAcquisition } from "../../../ontology-loading/boundedSourceBytes.js";
+import { assertCanonicalInputByteLength } from "./canonicalInputByteLimit.js";
 
 function formatRequired(candidates) {
   const error = new Error(
@@ -88,14 +89,7 @@ export function createCanonicalVowlSourceAcquisition({
     if (!(bytes instanceof Uint8Array)) {
       throw new TypeError("Document acquisition requires bytes.");
     }
-    if (
-      bytes.byteLength > OWLOntologyLoaderConfiguration.defaults().maxInputBytes
-    ) {
-      throw resourceLimit(
-        "The document exceeds the owning parser's input byte limit.",
-        "maxInputBytes",
-      );
-    }
+    assertCanonicalInputByteLength(bytes.byteLength);
     return bytes.slice();
   }
   function acquisitionSignal(signal) {
@@ -501,9 +495,12 @@ export function createCanonicalVowlSourceAcquisition({
       loadContexts.set(acquired.bytes, context);
       return { operation: "open-owl-model", ...acquired };
     },
-    local(bytes, { documentIri, format } = {}) {
+    local(bytes, { documentIri, format, localSource, fallbackBaseIri } = {}) {
       const snapshot = ownedBytes(bytes);
-      if (typeof documentIri !== "string" || !documentIri) {
+      if (
+        localSource !== true &&
+        (typeof documentIri !== "string" || !documentIri)
+      ) {
         throw new TypeError(
           "A local document requires its explicit parsing base IRI.",
         );
@@ -515,7 +512,9 @@ export function createCanonicalVowlSourceAcquisition({
       return {
         operation: "open-owl-model",
         bytes: snapshot,
-        documentIri,
+        ...(localSource === true
+          ? { localSource, fallbackBaseIri }
+          : { documentIri }),
         mediaType,
       };
     },

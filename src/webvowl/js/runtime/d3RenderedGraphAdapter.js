@@ -13,7 +13,7 @@ import {
   ontologyElementReferenceKey,
   createOntologyElementReference,
   createVowlDocumentRecordTarget,
-  resolveOntologyElementReference,
+  resolveOntologyElementKey,
 } from "../../../app/js/controller/webVowlControllerContracts.js";
 import {
   createContinuousZoomRequest,
@@ -78,9 +78,10 @@ function assertExactDependencyFieldNames(dependencies) {
   const actualFieldNames = Object.keys(dependencies).sort();
   const expectedFieldNames = [
     ...D3_RENDERED_GRAPH_ADAPTER_DEPENDENCY_FIELD_NAMES,
-    ...(Object.hasOwn(dependencies, "createRenderer")
-      ? ["createRenderer"]
-      : []),
+    // A host that offers no in-place expansion omits its element.
+    ...["createRenderer", "selectedOccurrenceExpansionElement"].filter(
+      (optionalFieldName) => Object.hasOwn(dependencies, optionalFieldName),
+    ),
   ].sort();
   if (
     actualFieldNames.length !== expectedFieldNames.length ||
@@ -119,10 +120,12 @@ export function createD3RenderedGraphAdapter(dependencies) {
     graphContainerElement,
     observeNextPaint,
     renderedGraphConfiguration = createRenderedGraphConfiguration(),
+    selectedOccurrenceExpansionElement,
   } = dependencies;
   const renderedGraphInternals = createRenderer(
     graphContainerElement,
     renderedGraphConfiguration,
+    { selectedOccurrenceExpansionElement },
   );
 
   if (typeof observeNextPaint !== "function") {
@@ -141,18 +144,22 @@ export function createD3RenderedGraphAdapter(dependencies) {
   let selectedOccurrenceCount;
 
   function installCanonicalBindings(bindings) {
-    canonicalBindings = bindings;
     selectedOccurrenceCount = undefined;
+    // The paint acknowledgement can confirm the same bindings installed
+    // before initial focus. Geometry may have changed, but the IDs have not.
+    if (bindings && bindings === canonicalBindings) {
+      return;
+    }
+    canonicalBindings = bindings;
     occurrenceIdsBySemanticKey.clear();
     if (!bindings) {
       selectedRendererId = null;
       previousSelectedObservation = undefined;
       return;
     }
+    // Focus includes edges as well as independently positioned occurrences.
+    // Preserve binding order and count each binding once per identity.
     for (const [id, binding] of bindings) {
-      if (!binding.positionable) {
-        continue;
-      }
       for (const reference of binding.semanticReferences) {
         const key = ontologyElementReferenceKey(reference);
         if (!occurrenceIdsBySemanticKey.has(key)) {
@@ -191,7 +198,10 @@ export function createD3RenderedGraphAdapter(dependencies) {
       );
       selectedOccurrenceCount = 0;
       for (const id of ids) {
-        if (renderedGraphInternals.readOccurrenceGeometry(id)) {
+        if (
+          canonicalBindings.get(id).positionable &&
+          renderedGraphInternals.readOccurrenceGeometry(id)
+        ) {
           selectedOccurrenceCount++;
         }
       }
@@ -242,7 +252,6 @@ export function createD3RenderedGraphAdapter(dependencies) {
   let canonicalDisplay = null;
   let canonicalLabelSelection = null;
   let hasBuiltRenderedGraphRoot = false;
-  const occurrenceIdsByRendererKey = new Map();
   let appliedVisualizationView = DEFAULT_APPLIED_VISUALIZATION_VIEW;
   let activeGenerationAbortController = null;
   let activeViewAbortController = null;
@@ -255,6 +264,12 @@ export function createD3RenderedGraphAdapter(dependencies) {
   }
 
   function readRenderedArrangement() {
+    return readArrangementSnapshot();
+  }
+
+  // Renderer keys are private to the drawing that supplied this snapshot.
+  // A revision can rebind a surviving occurrence within the same load.
+  function readArrangementSnapshot(rendererKeys) {
     assertNotDisposed();
     if (activeLoadGeneration === null) {
       throw new Error("No rendered arrangement is available.");
@@ -271,9 +286,9 @@ export function createD3RenderedGraphAdapter(dependencies) {
           if (!positionable) {
             return [];
           }
-          occurrenceIdsByRendererKey.set(
-            rendererKey,
+          rendererKeys?.set(
             positionable.runtimeReference.occurrenceId,
+            rendererKey,
           );
           return [
             {
@@ -359,20 +374,17 @@ export function createD3RenderedGraphAdapter(dependencies) {
   }
 
   function rendererKeyForOccurrence(reference) {
-    const snapshot = readRenderedArrangement();
+    const rendererKeys = new Map();
+    const snapshot = readArrangementSnapshot(rendererKeys);
     if (
-      reference.loadGeneration !== activeLoadGeneration ||
-      !snapshot.occurrences.some(
-        (entry) => entry.reference.occurrenceId === reference.occurrenceId,
-      )
+      reference.loadGeneration !== snapshot.loadGeneration ||
+      !rendererKeys.has(reference.occurrenceId)
     ) {
       throw new RangeError(
         "The selection targets an absent or retired occurrence.",
       );
     }
-    return [...occurrenceIdsByRendererKey].find(
-      ([, id]) => id === reference.occurrenceId,
-    )[0];
+    return rendererKeys.get(reference.occurrenceId);
   }
 
   function retireActiveGeneration(retirementReason) {
@@ -733,24 +745,12 @@ export function createD3RenderedGraphAdapter(dependencies) {
   ) {
     // Resolve ambiguity before changing filters, language or existing highlights.
     const focus = requestedView.focus ?? appliedVisualizationView.focus;
-    const focusedElementIds = focus.flatMap((ontologyElementReference) => {
-      const exact = resolveOntologyElementReference(
-        ontologyElementReference,
-        [...(canonicalBindings?.values() ?? [])].flatMap(
-          (binding) => binding.semanticReferences,
-        ),
+    const focusedElementIds = focus.flatMap((reference) => {
+      const key = resolveOntologyElementKey(
+        reference,
+        occurrenceIdsBySemanticKey,
       );
-      return exact
-        ? [...(canonicalBindings ?? [])]
-            .filter(([, binding]) =>
-              binding.semanticReferences.some(
-                (reference) =>
-                  ontologyElementReferenceKey(reference) ===
-                  ontologyElementReferenceKey(exact),
-              ),
-            )
-            .map(([id]) => id)
-        : [];
+      return [...(occurrenceIdsBySemanticKey.get(key) ?? [])];
     });
     const renderedGraphSettings = renderedGraphInternals.options();
     let requiresRecomputation = false;
@@ -946,7 +946,6 @@ export function createD3RenderedGraphAdapter(dependencies) {
       installCanonicalBindings(null);
       canonicalDisplay = null;
       canonicalLabelSelection = null;
-      occurrenceIdsByRendererKey.clear();
       appliedVisualizationView = DEFAULT_APPLIED_VISUALIZATION_VIEW;
       renderedGraphInternals.clearRenderedGraph();
     },
@@ -969,7 +968,6 @@ export function createD3RenderedGraphAdapter(dependencies) {
       const operationSignal = signal
         ? AbortSignal.any([owner.signal, signal])
         : owner.signal;
-      occurrenceIdsByRendererKey.clear();
       appliedVisualizationView = DEFAULT_APPLIED_VISUALIZATION_VIEW;
       try {
         if (!hasBuiltRenderedGraphRoot) {
@@ -1272,13 +1270,20 @@ export function createD3RenderedGraphAdapter(dependencies) {
     async setRenderedArrangement(request, { signal } = {}) {
       assertNotDisposed();
       signal?.throwIfAborted();
+      const rendererKeys = new Map();
+      const bindings = canonicalBindings;
       const changes = resolveRenderedArrangementChanges(
-        readRenderedArrangement(),
+        readArrangementSnapshot(rendererKeys),
         request,
       );
+      if (bindings !== canonicalBindings) {
+        throw createAbortError(
+          "The drawing changed during arrangement validation.",
+        );
+      }
       const resolved = changes.map(({ reference, ...change }) => ({
         ...change,
-        rendererKey: rendererKeyForOccurrence(reference),
+        rendererKey: rendererKeys.get(reference.occurrenceId),
       }));
       const loadGeneration = activeLoadGeneration;
       const viewSignal = beginVisualizationRequest(signal);

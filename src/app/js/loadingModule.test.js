@@ -391,6 +391,207 @@ describe("loading presentation listener ownership", () => {
   let controls;
   let loadingModule;
 
+  test("offers a base retry after diagnosis and records the file route only after admission", async () => {
+    const bytes = new Uint8Array([60, 82, 68, 70, 62]);
+    const source = {
+      kind: "ontology-bytes",
+      localSource: true,
+      displayName: "reference-data.owl",
+      bytes,
+    };
+    const selectLocalSource = jest.fn(async () => source);
+    const requestBaseIri = jest.fn(async () => "https://example.org/original");
+    const route = jest.fn();
+    const previousWindow = loadingModuleContext.window;
+    loadingModuleContext.window = { history: { pushState: route } };
+    const previous = {
+      status: "ready",
+      source: { displayName: "already-open.owl" },
+      loadGeneration: 1,
+      layout: { status: "settled" },
+    };
+    let state = previous;
+    const loadOntology = jest.fn(async ({ source: attempt }) => {
+      const loadProgress = { requestId: loadOntology.mock.calls.length };
+      state = { ...previous, status: "loading", loadProgress };
+      loadingModule.renderControllerState(state);
+      if (!attempt.fallbackBaseIri) {
+        state = {
+          ...previous,
+          status: "error",
+          loadProgress,
+          error: {
+            code: "LOAD_FAILED",
+            message: "A relative reference in this file needs a base IRI.",
+            details: { reason: "MAPPING_BASE_REQUIRED" },
+          },
+        };
+        loadingModule.renderControllerState(state);
+        throw Object.assign(new Error(state.error.message), {
+          code: "MAPPING_BASE_REQUIRED",
+        });
+      }
+      state = { ...previous, source: attempt, loadGeneration: 2 };
+      loadingModule.renderControllerState(state);
+      return state;
+    });
+    loadingModule.dispose();
+    loadingModule = createLoadingModule({
+      selectLocalSource,
+      requestBaseIri,
+      webVowlController: { loadOntology, getState: () => state },
+    });
+    loadingModule.setup();
+    try {
+      await loadingModule.loadLocalFile({ name: source.displayName });
+      expect(route).not.toHaveBeenCalled();
+      expect(requestBaseIri).not.toHaveBeenCalled();
+      expect(loadingModule.successfullyLoadedOntology()).toBe(true);
+      const action = controls.get("#loading-primary-action");
+      expect(action.textContent).toBe("Open with a base IRI");
+      action.dispatchEvent(new Event("click"));
+      await new Promise(setImmediate);
+      expect(selectLocalSource).toHaveBeenCalledTimes(1);
+      expect(loadOntology.mock.calls[1][0].source).toEqual({
+        ...source,
+        fallbackBaseIri: "https://example.org/original",
+      });
+      expect(loadOntology.mock.calls[1][0].source.bytes).toBe(bytes);
+      expect(route).toHaveBeenCalledWith(null, "", "#file=reference-data.owl");
+    } finally {
+      loadingModuleContext.window = previousWindow;
+    }
+  });
+
+  test("closing a superseded recovery cannot cancel a newer file read", async () => {
+    let state;
+    let releaseFile;
+    let nextSignal;
+    const selectLocalSource = ({ file, signal }) => {
+      if (file.name === "next.owl") {
+        nextSignal = signal;
+        return new Promise((resolve) => (releaseFile = resolve));
+      }
+      return { kind: "ontology-bytes", localSource: true };
+    };
+    const loadOntology = async () => {
+      state = {
+        status: "error",
+        loadProgress: { requestId: 1 },
+        error: {
+          code: "LOAD_FAILED",
+          message: "A relative reference in this file needs a base IRI.",
+          details: { reason: "MAPPING_BASE_REQUIRED" },
+        },
+      };
+      throw Object.assign(new Error(state.error.message), {
+        code: "MAPPING_BASE_REQUIRED",
+      });
+    };
+    loadingModule.dispose();
+    loadingModule = createLoadingModule({
+      selectLocalSource,
+      requestBaseIri: async () => null,
+      webVowlController: { loadOntology, getState: () => state },
+    });
+    loadingModule.setup();
+    await loadingModule.loadLocalFile({ name: "old.owl" });
+    const action = controls.get("#loading-primary-action");
+    expect(action.textContent).toBe("Open with a base IRI");
+
+    const next = loadingModule.loadLocalFile({ name: "next.owl" });
+    controls
+      .get("#loadingIndicator_closeButton")
+      .dispatchEvent(new Event("click"));
+    expect(nextSignal.aborted).toBe(false);
+    expect(action.textContent).toBe("Choose ontology");
+    releaseFile(null);
+    await next;
+  });
+
+  test("file history follows admission while cache observation is still pending", async () => {
+    const pushState = jest.fn();
+    const previousWindow = loadingModuleContext.window;
+    loadingModuleContext.window = { history: { pushState } };
+    let state = { status: "idle", loadGeneration: 0 };
+    let finishObservation;
+    const observation = new Promise((resolve) => (finishObservation = resolve));
+    const loadOntology = () => {
+      state = { ...state, status: "loading", loadProgress: { requestId: 1 } };
+      loadingModule.renderControllerState(state);
+      state = { status: "ready", loadGeneration: 1 };
+      loadingModule.renderControllerState(state);
+      return observation.then(() => state);
+    };
+    loadingModule.dispose();
+    loadingModule = createLoadingModule({
+      selectLocalSource: async ({ file }) =>
+        file.name === "accepted.owl"
+          ? { kind: "ontology-bytes", localSource: true }
+          : null,
+      webVowlController: { loadOntology, getState: () => state },
+    });
+    loadingModule.setup();
+    try {
+      const opening = loadingModule.loadLocalFile({ name: "accepted.owl" });
+      await new Promise(setImmediate);
+      expect(pushState).toHaveBeenCalledWith(null, "", "#file=accepted.owl");
+      await loadingModule.loadLocalFile({ name: "cancelled.json" });
+      finishObservation();
+      await opening;
+      expect(pushState).toHaveBeenCalledTimes(1);
+    } finally {
+      loadingModuleContext.window = previousWindow;
+    }
+  });
+
+  test("auto-detection failure offers an OWL format retry with the same bytes", async () => {
+    const source = {
+      kind: "ontology-bytes",
+      localSource: true,
+      bytes: new Uint8Array([60, 117, 114, 110, 58]),
+    };
+    const requestLocalFormat = jest.fn(async () => "turtle");
+    const requestBaseIri = jest.fn();
+    const loadOntology = jest.fn(async ({ source: attempt }) => {
+      if (attempt.format === undefined) {
+        throw Object.assign(new Error("Unknown syntax"), {
+          code: "MAPPING_SYNTAX_INVALID",
+        });
+      }
+    });
+    loadingModule.dispose();
+    loadingModule = createLoadingModule({
+      selectLocalSource: async () => source,
+      requestLocalFormat,
+      requestBaseIri,
+      webVowlController: {
+        loadOntology,
+        getState: () => ({
+          status: "error",
+          loadProgress: { requestId: 1 },
+          error: {
+            code: "LOAD_FAILED",
+            message: "Unknown syntax",
+            details: { reason: "MAPPING_SYNTAX_INVALID" },
+          },
+        }),
+      },
+    });
+    loadingModule.setup();
+    await loadingModule.loadLocalFile({ name: "extensionless" });
+    const action = controls.get("#loading-primary-action");
+    expect(action.textContent).toBe("Choose document format");
+    action.dispatchEvent(new Event("click"));
+    await new Promise(setImmediate);
+    expect(requestBaseIri).not.toHaveBeenCalled();
+    expect(loadOntology.mock.calls[1][0].source).toEqual({
+      ...source,
+      format: "turtle",
+    });
+    expect(loadOntology.mock.calls[1][0].source.bytes).toBe(source.bytes);
+  });
+
   test("keeps distinct parser diagnostics available after a summary-only error", () => {
     const append_message = jest.fn();
     loadingModule.dispose();
@@ -851,9 +1052,18 @@ describe("loading module canonical controller sources", () => {
       expect(requestedLoads).toEqual([]);
       expect(messages).toEqual([]);
       expect(controls.get("#loadingErrorMessage").textContent).toBe(
-        // json-identity-contract: bytes; owner: Local source recovery message regression; reason: Assert exact rendered message text including the JSON-quoted filename.
-        `Select ${JSON.stringify(fileName)} again in the Ontology menu, or drop it onto the page. Local files are not retained after a page reload.`,
+        "Browsers don't keep local files after a page reload.",
       );
+      expect(controls.get("#currentLoadingStep").textContent).toBe(
+        `Reopen “${fileName}”`,
+      );
+      expect(controls.get("#loading-primary-action").textContent).toBe(
+        "Choose file…",
+      );
+      expect(controls.get("#loadingIndicator_closeButton").textContent).toBe(
+        "Not now",
+      );
+      expect(controls.get("#loading-progress").dataset.mode).toBe("reopen");
       expect(controls.get("#loadingErrorMessage").hidden).toBe(false);
       expect(controls.get("#loadingInfo_msgBox").hidden).toBe(true);
       expect(loadingModule.state()).toBe("error");
@@ -1091,8 +1301,8 @@ describe("loading module canonical controller sources", () => {
     await earlier;
     expect(requestedLoads).toEqual([]);
     expect(global.window.history.pushState).not.toHaveBeenCalled();
-    expect(controls.get("#loadingErrorMessage").textContent).toContain(
-      '"later.rdf"',
+    expect(controls.get("#currentLoadingStep").textContent).toBe(
+      "Reopen “later.rdf”",
     );
   });
 });

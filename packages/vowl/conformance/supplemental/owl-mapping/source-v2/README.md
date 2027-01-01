@@ -8,7 +8,8 @@ The mappings for `rdf:`, `rdfs:`, `xsd:` and `owl:` are predefined.
 The original helper's redundant `xsd:` declaration was therefore invalid, including in the purported positive empty-ontology input.
 The first comparison's 47 syntax failures do not establish an implementation defect.
 
-`manifest.json` removes only the exact prohibited `Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)` line and its trailing newline from 29 authored root/import byte inputs. Each change pins its before/after bytes, removed text, byte offset and length.
+`manifest.json` removes only the exact prohibited `Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)` line and its trailing newline from 29 authored root/import byte inputs.
+Each change pins its before/after bytes, removed text, byte offset and length.
 Reinstating that one byte range reconstructs the historical input exactly.
 The remaining default prefix is permitted; abbreviated `xsd:` uses retain their standard meaning.
 Intended grammar, ambiguity and unsupported-constructor negatives are not converted into positives.

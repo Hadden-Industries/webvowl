@@ -1,4 +1,4 @@
-import serialize from "canonicalize";
+import { canonicalJsonText } from "./jsonCanonicalization.js";
 import { descriptorFor } from "./typedValues.js";
 
 const encoder = new TextEncoder();
@@ -15,10 +15,11 @@ export function compareBytes(left, right) {
 }
 
 export function jsonBytes(value) {
-  return encoder.encode(serialize(value));
+  return encoder.encode(canonicalJsonText(value));
 }
 export function jsonKey(value) {
-  return serialize(value);
+  // An absent optional semantic reference has no serialized key.
+  return value === undefined ? undefined : canonicalJsonText(value);
 }
 
 /** Sort only declared sets inside-out; property-chain sequences keep repetition and order. */

@@ -98,7 +98,16 @@ Neither mode guarantees OWL 2 DL validity or exhaustive projection of the source
 Historical checkpoint evidence records the actual native mode; older checkpoints without that field retain their implicit `compatible` interpretation.
 
 For live opening, `mediaType` is optional: omission delegates format recognition to the public OwlAPI loader, once, using the acquired bytes.
-An explicit media type still selects exactly one owning parser; document/base identity remains required independently of format.
+An explicit media type still selects exactly one owning parser.
+For an unlocated local file, pass `localSource: true` in place of `documentIri`.
+An unresolved reference that needs an external base returns `MAPPING_BASE_REQUIRED`.
+The caller can retry the same bytes with `fallbackBaseIri` set to the supplied absolute base.
+For a local JSON-LD file, select `application/ld+json` explicitly so the JSON reader is unambiguous.
+Source inspection reports this fallback as the local root's `baseIri`.
+A fallback that would select a different ontology header or alias an imported document is refused.
+The source archive keeps that fallback separately from the document's unknown retrieval location.
+`readModelSource` returns `documentIri: null` for that root, together with the original bytes.
+The nested source archive uses version 2 for local roots and continues to accept version 1 evidence.
 Live import responses likewise allow `{bytes, documentIri}` without a media type.
 Retained evidence records the owning loader's actual format and its public primary media type when selection was automatic.
 
@@ -195,6 +204,27 @@ The approved [A8 resource-policy amendment](../../docs/specs/2026-09-30-canonica
 The `schema` directory contains the two frozen canonical profile schemas, the experimental compatible-artifact schema and the closed legacy ingress shape, all mechanically generated JSON Schema 2020-12 artifacts.
 Scalar domains, reference kinds, recursive identity, projection, artifact completeness and exact canonicality additionally require the semantic validator.
 Schema validation alone does not grant encoding admission.
+
+## Shared JSON and language handling
+
+The `vowl/json` entry point shares two first-party functions with WebVOWL's ontology cache.
+
+- `parseUniqueJson(bytes)` reads one UTF-8 JSON text and rejects a leading BOM, duplicate decoded names, unpaired surrogates and non-finite numbers.
+  An optional second argument accepts `maxDepth` (default 128) and a `checkScalar(value, memberName)` callback.
+  The cache sets the nesting limit to 32 and checks integers and timestamps in that callback.
+  The member name is undefined at the root and in arrays.
+- `canonicalJsonText(value)` serializes an already validated plain JSON tree according to [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785.html).
+  It preserves array order and Unicode string values and sorts object names by UTF-16 code units.
+
+Use `decode` for VOWL admission.
+It additionally enforces the profile's number and Unicode rules, operation budget, exact bytes and semantic checks.
+VOWL validates [RFC 5646](https://www.rfc-editor.org/rfc/rfc5646.html) language tag syntax and rejects repeated variants and extension singletons before applying ASCII lowercase.
+It does not replace deprecated subtags or consult a registry.
+
+The test suite compares generated cases with the independent `canonicalize` and patched `bcp-47` packages.
+OwlAPI 0.1.0 still uses `bcp-47`, and JSON-LD uses a separate version of `canonicalize` at runtime.
+
+## Verification
 
 Run the focused public-boundary suite with `npm run test:vowl` from the repository root.
 Run `node packages/vowl/scripts/generate-schemas.mjs` to regenerate the schema artifacts after an approved inventory change.

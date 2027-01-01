@@ -413,29 +413,38 @@ export function createOntologyElementReference({
   return Object.freeze({ kind, ...role, loadGeneration, localId });
 }
 
-/** A coarse reference can select one semantic role, never an arbitrary first role. */
-export function resolveOntologyElementReference(reference, candidates) {
+/** Probe the complete identity index, including roles that have no visible drawing. */
+export function resolveOntologyElementKey(reference, index) {
   const key = ontologyElementReferenceKey(reference);
-  const matches = new Map();
-  for (const candidate of candidates) {
-    const { roleKind, ...coarse } = candidate;
-    void roleKind;
-    if (
-      ontologyElementReferenceKey(
-        reference.roleKind === undefined ? coarse : candidate,
-      ) === key
-    ) {
-      matches.set(ontologyElementReferenceKey(candidate), candidate);
+  let match = index.has(key) ? key : undefined;
+  if (reference.roleKind !== undefined) {
+    return match;
+  }
+  // A role-less record is a possible match too. Use the same finite role
+  // vocabulary as admission so resolving a group never scans the ontology.
+  for (const roleKind of ONTOLOGY_ROLE_KINDS[reference.kind]) {
+    const candidate = ontologyElementReferenceKey({ ...reference, roleKind });
+    if (!index.has(candidate)) {
+      continue;
     }
+    if (match !== undefined) {
+      throw new WebVowlOperationError({
+        code: "ELEMENT_AMBIGUOUS",
+        message: "Choose the specific semantic role for this ontology element.",
+        details: { referenceKind: reference.kind },
+      });
+    }
+    match = candidate;
   }
-  if (matches.size > 1) {
-    throw new WebVowlOperationError({
-      code: "ELEMENT_AMBIGUOUS",
-      message: "Choose the specific semantic role for this ontology element.",
-      details: { referenceKind: reference.kind },
-    });
+  return match;
+}
+
+export function resolveOntologyElementReference(reference, candidates) {
+  const index = new Map();
+  for (const candidate of candidates) {
+    index.set(ontologyElementReferenceKey(candidate), candidate);
   }
-  return matches.values().next().value;
+  return index.get(resolveOntologyElementKey(reference, index));
 }
 
 function createElementNotFoundError(referenceKind, cause) {

@@ -1,22 +1,43 @@
+import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  closeSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmdirSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve, win32 } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+  win32,
+} from "node:path";
 
 export const GENERATED_ASSET_MANIFEST = ".vite/webvowl-generated-assets.json";
 const legacyManifestName = ".vite/webvowl-generated-js.json";
+const buildAttemptName = ".vite/webvowl-build-attempt";
+const legacyReleaseName = ".vite/webvowl-production-release.json";
+export const GENERATED_ASSET_CLEANUP_PLUGIN = "webvowl-generated-asset-cleanup";
 const legacyJavaScript = /^(?:js|assets)\/[A-Za-z0-9._~-]+\.js$/u;
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const validHash = (value) =>
   typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
+const validBuildAttempt = (value) =>
+  typeof value === "string" &&
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(
+    value,
+  );
 
 function outputPath(name) {
   if (
@@ -48,7 +69,7 @@ function info(path) {
 }
 
 /** Inspect every component, including dangling links; never follow redirected output. */
-function inspect(outputDirectory, name, kind = "file") {
+export function inspectGeneratedAsset(outputDirectory, name, kind = "file") {
   outputPath(name);
   let path = outputDirectory;
   let current = info(path);
@@ -80,8 +101,53 @@ function parents(name) {
 }
 
 function control(outputDirectory, name) {
-  const path = inspect(outputDirectory, name);
+  const path = inspectGeneratedAsset(outputDirectory, name);
   return path ? readFileSync(path) : undefined;
+}
+
+function git(directory, ...args) {
+  return execFileSync("git", ["--no-optional-locks", ...args], {
+    cwd: directory,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  }).trim();
+}
+
+function gitRoot(directory) {
+  try {
+    return realpathSync(git(directory, "rev-parse", "--show-toplevel"));
+  } catch {
+    return undefined;
+  }
+}
+
+function ensureControlDirectory(outputDirectory, name) {
+  for (const parent of parents(name)) {
+    if (!inspectGeneratedAsset(outputDirectory, parent, "directory"))
+      mkdirSync(join(outputDirectory, parent));
+  }
+}
+
+function writeBuildAttempt(outputDirectory, bytes) {
+  const name = buildAttemptName;
+  if (!info(outputDirectory)) mkdirSync(outputDirectory);
+  ensureControlDirectory(outputDirectory, name);
+  const existing = control(outputDirectory, name);
+  if (existing && !validBuildAttempt(existing.toString()))
+    throw new Error(`Refusing to overwrite unrelated build control: ${name}`);
+  const temporaryPath = join(outputDirectory, `${name}.${randomUUID()}.tmp`);
+  const descriptor = openSync(temporaryPath, "wx");
+  try {
+    try {
+      writeFileSync(descriptor, bytes);
+    } finally {
+      closeSync(descriptor);
+    }
+    renameSync(temporaryPath, join(outputDirectory, name));
+  } finally {
+    if (info(temporaryPath)) unlinkSync(temporaryPath);
+  }
 }
 
 // Probe existing entries read-only: filesystem case rules need not match the OS.
@@ -139,16 +205,50 @@ function parseManifest(bytes, identity) {
 }
 
 /** The current manifest is authoritative for every generated type, not just JavaScript. */
-export function verifyGeneratedAssetManifest(outputDirectory) {
-  const bytes = control(outputDirectory, GENERATED_ASSET_MANIFEST);
+export function verifyGeneratedAssetManifest(
+  outputDirectory,
+  bytes = control(outputDirectory, GENERATED_ASSET_MANIFEST),
+) {
   if (!bytes) throw new Error("Missing generated asset ownership");
   const manifest = parseManifest(bytes, pathIdentity(outputDirectory));
   for (const name of manifest.files) {
-    const path = inspect(outputDirectory, name);
+    const path = inspectGeneratedAsset(outputDirectory, name);
     if (!path || sha256(readFileSync(path)) !== manifest.hashes[name])
       throw new Error(`Generated asset ownership mismatch: ${name}`);
   }
   return manifest;
+}
+
+function requirePublicReleasePaths(files) {
+  if (!files.includes("index.html"))
+    throw new Error(
+      "Verified production build is missing its index.html entry",
+    );
+  // A distributed archive must remain unambiguous on case-insensitive filesystems.
+  const identities = new Map();
+  for (const name of files) {
+    if (
+      name.toLowerCase().startsWith(".vite/") ||
+      name.toLowerCase() === ".vite"
+    )
+      throw new Error(`Production release contains build metadata: ${name}`);
+    for (const path of [...parents(name), name]) {
+      const identity = path.normalize("NFC").toUpperCase();
+      if (identities.has(identity) && identities.get(identity) !== path)
+        throw new Error(`Ambiguous production release path: ${path}`);
+      identities.set(identity, path);
+    }
+    if (
+      name
+        .split("/")
+        .some((part) =>
+          /[<>*?"|]|^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.test(
+            part,
+          ),
+        )
+    )
+      throw new Error(`Unsafe production release path: ${name}`);
+  }
 }
 
 /**
@@ -159,10 +259,14 @@ export function createGeneratedAssetCleanupPlugin({
   manifestName = GENERATED_ASSET_MANIFEST,
 } = {}) {
   outputPath(manifestName);
+  let capture;
+  let configuration;
   let outputDirectory;
+  let buildAttempt;
   let enabled = false;
   let active = false;
   let wroteBundle = false;
+  let completedManifestBytes;
   let previous;
   let previousBytes;
   let legacyBytes;
@@ -174,7 +278,12 @@ export function createGeneratedAssetCleanupPlugin({
 
   function reserved(name) {
     const candidate = name.toLowerCase();
-    return [manifestName, legacyManifestName].some(
+    return [
+      manifestName,
+      legacyManifestName,
+      buildAttemptName,
+      legacyReleaseName,
+    ].some(
       (metadata) =>
         candidate === metadata.toLowerCase() ||
         candidate.startsWith(metadata.toLowerCase() + "."),
@@ -202,10 +311,10 @@ export function createGeneratedAssetCleanupPlugin({
         throw new Error(`Generated asset writers disagree: ${name}`);
     }
     for (const parent of parents(name)) {
-      if (!inspect(outputDirectory, parent, "directory"))
+      if (!inspectGeneratedAsset(outputDirectory, parent, "directory"))
         createdDirectories.add(parent);
     }
-    const existing = inspect(outputDirectory, name);
+    const existing = inspectGeneratedAsset(outputDirectory, name);
     if (existing) {
       const actual = sha256(readFileSync(existing));
       if (actual !== expected && actual !== previousHashes.get(candidate))
@@ -217,26 +326,81 @@ export function createGeneratedAssetCleanupPlugin({
     emittedIdentities.add(candidate);
   }
 
-  return {
-    name: "webvowl-generated-asset-cleanup",
+  const owner = {
+    name: GENERATED_ASSET_CLEANUP_PLUGIN,
     apply: "build",
     api: {
-      /** Call from the copy producer's buffer transform, before its write. */
-      recordCopiedAsset(name, bytes) {
-        if (active && enabled) record(name, bytes);
+      /** Record the copy producer's source path and original buffer before its write. */
+      recordCopiedAsset(name, bytes, source) {
+        if (active && enabled) {
+          capture?.signal.throwIfAborted();
+          capture?.source.verifyCopy(source, bytes);
+          record(name, bytes);
+        }
         return bytes;
       },
+      /** Check captured copies and report the completed output to the launch entry. */
+      observeCapturedBuild(source, signal) {
+        if (configuration || capture)
+          throw new Error(
+            "Capture observation must precede Vite configuration",
+          );
+        capture = { source, signal };
+        return () => {
+          signal.throwIfAborted();
+          if (!completedManifestBytes || !buildAttempt)
+            throw new Error(
+              "Verified captured production build did not complete",
+            );
+          const current = control(outputDirectory, manifestName);
+          if (
+            control(outputDirectory, buildAttemptName)?.toString() !==
+              buildAttempt ||
+            !current?.equals(completedManifestBytes)
+          )
+            throw new Error(
+              "Generated asset ownership changed before the captured output check",
+            );
+          requirePublicReleasePaths(parseManifest(current, identity).files);
+          return { buildAttempt, manifestSha256: sha256(current) };
+        };
+      },
     },
-    configResolved(configuration) {
+    configResolved(resolved) {
+      capture?.signal.throwIfAborted();
+      configuration = resolved;
       outputDirectory = resolve(
-        configuration.root ?? process.cwd(),
-        configuration.build.outDir,
+        resolved.root ?? process.cwd(),
+        resolved.build.outDir,
       );
-      enabled = configuration.build.write !== false;
+      enabled = resolved.build.write !== false;
+      if (capture) {
+        const { source } = capture;
+        const compilerRoot = relative(source.directory, resolved.root);
+        if (
+          !enabled ||
+          manifestName !== GENERATED_ASSET_MANIFEST ||
+          resolved.command !== "build" ||
+          resolved.mode !== "production" ||
+          !resolved.isProduction ||
+          resolved.build.watch ||
+          resolved.build.ssr ||
+          resolved.build.lib ||
+          outputDirectory !== join(source.repository, "deploy") ||
+          isAbsolute(compilerRoot) ||
+          compilerRoot === ".." ||
+          compilerRoot.startsWith(`..${sep}`)
+        )
+          throw new Error(
+            "Captured production build resolved unexpected Vite options",
+          );
+      }
     },
     buildStart() {
+      capture?.signal.throwIfAborted();
       active = true;
       wroteBundle = false;
+      completedManifestBytes = undefined;
       emitted.clear();
       emittedIdentities.clear();
       previousHashes.clear();
@@ -244,7 +408,22 @@ export function createGeneratedAssetCleanupPlugin({
       previous = { schemaVersion: 2, files: [], hashes: {}, directories: [] };
       previousBytes = undefined;
       legacyBytes = undefined;
+      buildAttempt = undefined;
       if (!enabled) return;
+      if (
+        configuration.command === "build" &&
+        basename(outputDirectory) === "deploy"
+      ) {
+        const repository =
+          capture?.source.repository ?? gitRoot(configuration.root);
+        const ordinaryOutput =
+          repository && outputDirectory === join(repository, "deploy");
+        if (ordinaryOutput || control(outputDirectory, buildAttemptName)) {
+          // An attempt stays distinct even when two builds produce identical manifests.
+          buildAttempt = randomUUID();
+          writeBuildAttempt(outputDirectory, buildAttempt);
+        }
+      }
       identity = pathIdentity(outputDirectory);
       previousBytes = control(outputDirectory, manifestName);
       if (previousBytes) {
@@ -274,6 +453,7 @@ export function createGeneratedAssetCleanupPlugin({
       order: "post",
       sequential: true,
       handler(_options, bundle, isWrite) {
+        capture?.signal.throwIfAborted();
         if (!enabled || !isWrite) return;
         for (const output of Object.values(bundle)) {
           const name = output.fileName;
@@ -285,6 +465,7 @@ export function createGeneratedAssetCleanupPlugin({
       order: "post",
       sequential: true,
       handler() {
+        capture?.signal.throwIfAborted();
         wroteBundle = enabled;
       },
     },
@@ -294,9 +475,18 @@ export function createGeneratedAssetCleanupPlugin({
     closeBundle: {
       order: "post",
       sequential: true,
-      handler() {
+      handler(error) {
         active = false;
-        if (!outputDirectory || !wroteBundle) return;
+        if (error || !outputDirectory || !wroteBundle) return;
+        capture?.signal.throwIfAborted();
+        if (
+          buildAttempt &&
+          control(outputDirectory, buildAttemptName)?.toString() !==
+            buildAttempt
+        )
+          throw new Error(
+            "Another build took ownership of the production output",
+          );
         const current = control(outputDirectory, manifestName);
         if (
           (current === undefined) !== (previousBytes === undefined) ||
@@ -306,7 +496,7 @@ export function createGeneratedAssetCleanupPlugin({
         const hashes = {};
         for (const name of [...emitted.keys()].sort()) {
           const expected = emitted.get(name);
-          const path = inspect(outputDirectory, name);
+          const path = inspectGeneratedAsset(outputDirectory, name);
           if (!path || sha256(readFileSync(path)) !== expected)
             throw new Error(`Missing or changed generated asset: ${name}`);
           Object.defineProperty(hashes, name, {
@@ -335,13 +525,14 @@ export function createGeneratedAssetCleanupPlugin({
           hashes,
           directories,
         };
+        // Retain the exact ownership bytes for production receipt publication.
+        const manifestBytes = Buffer.from(
+          JSON.stringify(manifest, null, 2) + "\n",
+        );
         const temporaryName = `${manifestName}.${randomUUID()}.tmp`;
-        for (const parent of parents(manifestName)) {
-          if (!inspect(outputDirectory, parent, "directory"))
-            mkdirSync(join(outputDirectory, parent));
-        }
+        ensureControlDirectory(outputDirectory, manifestName);
         const temporaryPath = join(outputDirectory, temporaryName);
-        writeFileSync(temporaryPath, JSON.stringify(manifest, null, 2) + "\n", {
+        writeFileSync(temporaryPath, manifestBytes, {
           encoding: "utf8",
           flag: "wx",
         });
@@ -351,7 +542,7 @@ export function createGeneratedAssetCleanupPlugin({
             if (emittedIdentities.has(identity(name))) continue;
             let path;
             try {
-              path = inspect(outputDirectory, name);
+              path = inspectGeneratedAsset(outputDirectory, name);
             } catch {
               warn(`Preserved redirected generated asset: ${name}`);
               continue;
@@ -362,7 +553,7 @@ export function createGeneratedAssetCleanupPlugin({
               continue;
             }
             // Recheck all components at the destructive boundary.
-            unlinkSync(inspect(outputDirectory, name));
+            unlinkSync(inspectGeneratedAsset(outputDirectory, name));
           }
           for (const name of [...ownedDirectories]
             .filter(([key]) => !neededDirectories.has(key))
@@ -370,7 +561,7 @@ export function createGeneratedAssetCleanupPlugin({
             .sort((a, b) => b.split("/").length - a.split("/").length)) {
             let path;
             try {
-              path = inspect(outputDirectory, name, "directory");
+              path = inspectGeneratedAsset(outputDirectory, name, "directory");
             } catch {
               warn(`Preserved redirected generated directory: ${name}`);
               continue;
@@ -385,7 +576,7 @@ export function createGeneratedAssetCleanupPlugin({
           }
           renameSync(temporaryPath, join(outputDirectory, manifestName));
         } catch (error) {
-          if (inspect(outputDirectory, temporaryName))
+          if (inspectGeneratedAsset(outputDirectory, temporaryName))
             unlinkSync(temporaryPath);
           throw error;
         }
@@ -399,7 +590,9 @@ export function createGeneratedAssetCleanupPlugin({
             warn("Preserved redirected legacy generated JavaScript manifest");
           }
         }
+        if (capture) completedManifestBytes = manifestBytes;
       },
     },
   };
+  return owner;
 }

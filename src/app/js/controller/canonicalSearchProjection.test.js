@@ -73,6 +73,10 @@ test("property seeding includes every carrying edge and both directions without 
     canReveal: false,
     reason: "no-drawable-neighborhood",
   });
+  // The second role has no occurrence but must still make a coarse key ambiguous.
+  expect(() => index.plan([{ kind: "property", iri: "urn:p" }])).toThrow(
+    expect.objectContaining({ code: "ELEMENT_AMBIGUOUS" }),
+  );
   expect(() =>
     index.plan([{ kind: "class", loadGeneration: 6, localId: "retired" }]),
   ).toThrow();

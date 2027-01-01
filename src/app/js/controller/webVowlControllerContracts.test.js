@@ -7,6 +7,7 @@ let WEB_VOWL_OPERATION_LIMITS;
 let WebVowlOperationError;
 let assertCurrentOntologyElementReference;
 let createOntologyElementReference;
+let resolveOntologyElementKey;
 let resolveOntologyElementReference;
 let ontologyElementReferenceKey;
 let createWebVowlControllerState;
@@ -44,6 +45,7 @@ beforeAll(async () => {
     WebVowlOperationError,
     assertCurrentOntologyElementReference,
     createOntologyElementReference,
+    resolveOntologyElementKey,
     resolveOntologyElementReference,
     ontologyElementReferenceKey,
     createWebVowlControllerState,
@@ -82,6 +84,26 @@ const APPROVED_WEB_VOWL_OPERATION_ERROR_CODES = Object.freeze([
   "LAYOUT_TIMEOUT",
   "EXPORT_FAILED",
 ]);
+
+test("indexed resolution distinguishes role-less, role-specific and anonymous identities", () => {
+  const coarse = { kind: "class", loadGeneration: 7, localId: "n1" };
+  const exact = { ...coarse, roleKind: "rdf-class" };
+  const exactKey = ontologyElementReferenceKey(exact);
+  const keys = new Set([
+    exactKey,
+    ontologyElementReferenceKey({ ...coarse, loadGeneration: 6 }),
+    ontologyElementReferenceKey({ kind: "class", iri: "n1" }),
+  ]);
+  expect(resolveOntologyElementKey(coarse, keys)).toBe(exactKey);
+  expect(
+    resolveOntologyElementKey({ ...coarse, roleKind: "class" }, keys),
+  ).toBeUndefined();
+  keys.add(ontologyElementReferenceKey(coarse));
+  expect(() => resolveOntologyElementKey(coarse, keys)).toThrow(
+    expect.objectContaining({ code: "ELEMENT_AMBIGUOUS" }),
+  );
+  expect(resolveOntologyElementKey(exact, keys)).toBe(exactKey);
+});
 
 test("semantic role references distinguish punning and reject ambiguous coarse selection", () => {
   const object = createOntologyElementReference({

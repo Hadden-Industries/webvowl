@@ -8,10 +8,9 @@ import {
 
 class LocalOntologyFileUnavailableError extends Error {
   constructor(fileName) {
-    super(
-      `Select ${JSON.stringify(fileName)} again in the Ontology menu, or drop it onto the page. Local files are not retained after a page reload.`,
-    );
+    super("Browsers don't keep local files after a page reload.");
     this.sourceLabel = fileName;
+    this.localFileName = fileName;
   }
 }
 
@@ -22,6 +21,8 @@ export function createLoadingModule({
   onGraphControlAvailabilityChanged,
   onShareLinkPresentation,
   selectLocalSource,
+  requestBaseIri,
+  requestLocalFormat,
   createOntologySource,
   resolvePresetSource,
 } = {}) {
@@ -33,6 +34,9 @@ export function createLoadingModule({
   let isSetup = false;
   let fileReadSequence = 0;
   let pendingInput;
+  let inputRecovery;
+  let dispatchingLocalFile = false;
+  let localAdmission;
   let lastErrorDetails = null;
   let observedLoading = false;
   let observedRequestId;
@@ -40,10 +44,20 @@ export function createLoadingModule({
     documentObject: document,
     onCancel: () => webVowlController.cancelOntologyLoad(),
     onChooseSource: () => document.querySelector("#ontology-menu-open").click(),
+    // Clicking the presenter's button is the user activation the picker needs.
+    // Clearing the value lets choosing the same file again fire "change".
+    onChooseFile: () => {
+      const input = document.querySelector("#file-converter-input");
+      input.value = "";
+      input.click();
+    },
   });
 
   function supersedeInput() {
     fileReadSequence += 1;
+    inputRecovery = undefined;
+    localAdmission = undefined;
+    presentation.clearInputRecovery();
     pendingInput?.abort();
     pendingInput = undefined;
     return fileReadSequence;
@@ -100,7 +114,7 @@ export function createLoadingModule({
     presentation.dispose();
   };
 
-  function renderInputError(message, sourceLabel) {
+  function renderInputError(message, sourceLabel, { localFileName } = {}) {
     presentation.begin();
     loadingModule.renderControllerState(
       {
@@ -109,7 +123,12 @@ export function createLoadingModule({
         loadProgress: null,
         error: { message },
       },
-      { sourceLabel: String(sourceLabel).slice(0, 2048) },
+      {
+        sourceLabel: String(sourceLabel).slice(0, 2048),
+        ...(localFileName === undefined
+          ? {}
+          : { localFileName: String(localFileName).slice(0, 2048) }),
+      },
     );
   }
 
@@ -215,6 +234,7 @@ export function createLoadingModule({
           ? error.message
           : error.message + " Correct the link options and load it again.",
         error.sourceLabel ?? String(location),
+        { localFileName: error.localFileName },
       );
       return undefined;
     }
@@ -311,8 +331,109 @@ export function createLoadingModule({
     const { sequence: currentFileRead, signal } = beginInput();
     const isCurrentFileRead = () =>
       currentFileRead === fileReadSequence &&
+      !signal.aborted &&
       !lifecycleAbortController.signal.aborted;
     if (selectLocalSource) {
+      async function openSelectedSource(source) {
+        inputRecovery = undefined;
+        prepareLoadingPresentation();
+        const previousGeneration =
+          webVowlController.getState()?.loadGeneration ?? 0;
+        function recordAdmission(state) {
+          if (
+            localAdmission === recordAdmission &&
+            isCurrentFileRead() &&
+            state.loadGeneration > previousGeneration
+          ) {
+            localAdmission = undefined;
+            window.history.pushState(
+              null,
+              "",
+              "#file=" + encodeURIComponent(file.name),
+            );
+          }
+        }
+        localAdmission = recordAdmission;
+        try {
+          let pending;
+          dispatchingLocalFile = true;
+          try {
+            pending = webVowlController.loadOntology({ source }, { signal });
+          } finally {
+            dispatchingLocalFile = false;
+          }
+          const state = await pending;
+          if (
+            isCurrentFileRead() &&
+            ["ready", "relaxing"].includes(state?.status)
+          ) {
+            recordAdmission(state);
+            return state;
+          }
+        } catch (error) {
+          if (!isCurrentFileRead()) {
+            return undefined;
+          }
+          const state = webVowlController.getState();
+          const needsBase =
+            requestBaseIri && error.code === "MAPPING_BASE_REQUIRED";
+          const needsFormat =
+            requestLocalFormat &&
+            error.code === "MAPPING_SYNTAX_INVALID" &&
+            source.format === undefined &&
+            source.fallbackBaseIri === undefined;
+          if (source.localSource && (needsBase || needsFormat)) {
+            let requesting = false;
+            inputRecovery = {
+              requestId: state.loadProgress?.requestId,
+              reason: error.code,
+              label: needsBase
+                ? "Open with a base IRI"
+                : "Choose document format",
+              dismiss() {
+                if (isCurrentFileRead()) {
+                  supersedeInput();
+                }
+              },
+              async retry() {
+                if (requesting || !isCurrentFileRead()) {
+                  return;
+                }
+                requesting = true;
+                try {
+                  const choose = needsBase
+                    ? requestBaseIri
+                    : requestLocalFormat;
+                  const value = await choose({
+                    displayName: file.name,
+                    signal,
+                  });
+                  if (value !== null && isCurrentFileRead()) {
+                    await openSelectedSource({
+                      ...source,
+                      ...(needsBase
+                        ? { fallbackBaseIri: value }
+                        : { format: value }),
+                    });
+                  }
+                } catch (reason) {
+                  if (isCurrentFileRead()) {
+                    renderInputError(reason.message, file.name);
+                  }
+                } finally {
+                  requesting = false;
+                }
+              },
+            };
+          }
+          loadingModule.renderControllerState(state);
+        } finally {
+          if (localAdmission === recordAdmission) {
+            localAdmission = undefined;
+          }
+        }
+        return undefined;
+      }
       try {
         const source = await selectLocalSource({
           file,
@@ -321,13 +442,7 @@ export function createLoadingModule({
         if (source === null || !isCurrentFileRead()) {
           return undefined;
         }
-        prepareLoadingPresentation();
-        window.history.pushState(
-          null,
-          "",
-          "#file=" + encodeURIComponent(file.name),
-        );
-        return loadOntologyThroughController(source);
+        return await openSelectedSource(source);
       } catch (error) {
         if (isCurrentFileRead()) {
           renderInputError(error.message, file.name);
@@ -392,7 +507,11 @@ export function createLoadingModule({
       loading &&
       (!observedLoading || state.loadProgress?.requestId !== observedRequestId)
     ) {
-      supersedeInput();
+      // The controller publishes the initial loading state synchronously.
+      // An externally initiated load supersedes our file and its retry.
+      if (!dispatchingLocalFile) {
+        supersedeInput();
+      }
       lastErrorDetails = null;
     }
     observedLoading = loading;
@@ -404,6 +523,7 @@ export function createLoadingModule({
           : ONTOLOGY_LIFECYCLE_STATES.LOADING,
       );
     } else if (["ready", "relaxing"].includes(state.status)) {
+      localAdmission?.(state);
       loadingModule.setState(ONTOLOGY_LIFECYCLE_STATES.READY);
     } else if (state.status === "error") {
       loadingModule.setState(
@@ -418,7 +538,16 @@ export function createLoadingModule({
     } else {
       return;
     }
-    presentation.render(state, context);
+    presentation.render(state, {
+      ...context,
+      inputRecovery:
+        state.status === "error" &&
+        inputRecovery &&
+        state.error?.details?.reason === inputRecovery.reason &&
+        inputRecovery.requestId === state.loadProgress?.requestId
+          ? inputRecovery
+          : undefined,
+    });
     if (state.status === "error" && state.error) {
       const error = state.error;
       const detailMessages = [

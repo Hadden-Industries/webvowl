@@ -1,9 +1,9 @@
 import { jest } from "@jest/globals";
-import { isIri as nativeIsIri } from "@hyperjump/uri";
+import { isIri as nativeIsIri } from "../src/iri.js";
 import { ResourceBudget } from "../src/resourceBudget.js";
 
 const isIri = jest.fn(nativeIsIri);
-jest.unstable_mockModule("@hyperjump/uri", () => ({ isIri }));
+jest.unstable_mockModule("../src/iri.js", () => ({ isIri }));
 const { validateFields } = await import("../src/typedValues.js");
 const iriList = { items: "IRI", minimum: 0 };
 

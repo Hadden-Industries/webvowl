@@ -1,10 +1,25 @@
 import { hierarchy, tree } from "d3";
 
+// Keep the first point in perimeter order on exact distance ties.
+function closestIndex(candidates, point) {
+  let best = 0;
+  let distance = Infinity;
+  for (let i = 0; i < candidates.length; i++) {
+    const { x, y } = candidates[i];
+    const squared = (x - point.x) ** 2 + (y - point.y) ** 2;
+    if (squared < distance) {
+      best = i;
+      distance = squared;
+    }
+  }
+  return best;
+}
+
 /** Keep nearby tree seeds when there is room; spread only crowded points. */
 function spreadCrowdedPoints(points, cellSize, gap = () => 0) {
   const cells = new Map();
   const searchedRings = new Map();
-  const blockedFootprints = new Map();
+  const footprints = new Map();
   function available(x, y, point) {
     const column = Math.floor(x / cellSize);
     const row = Math.floor(y / cellSize);
@@ -30,49 +45,78 @@ function spreadCrowdedPoints(points, cellSize, gap = () => 0) {
       const row = Math.round(point.y / cellSize);
       const searchKey = `${column},${row},${point.radius},${point.datatype ?? false}`;
       const footprintKey = `${point.radius},${point.datatype ?? false}`;
-      let blockedColumns = blockedFootprints.get(footprintKey);
-      if (!blockedColumns) {
-        blockedColumns = new Map();
-        blockedFootprints.set(footprintKey, blockedColumns);
+      let footprint = footprints.get(footprintKey);
+      if (!footprint) {
+        footprint = { blockedColumns: new Map(), lastRing: undefined };
+        footprints.set(footprintKey, footprint);
       }
-      let nearest;
-      function consider(dx, dy) {
+      const { blockedColumns } = footprint;
+      let { lastRing } = footprint;
+      let best = -1;
+      let nearestDistance;
+      function addCandidate(dx, dy) {
         const candidateColumn = column + dx;
         const candidateRow = row + dy;
+        if (blockedColumns.get(candidateColumn)?.has(candidateRow)) {
+          return;
+        }
         const x = candidateColumn * cellSize;
         const y = candidateRow * cellSize;
         const distance = (x - point.x) ** 2 + (y - point.y) ** 2;
-        if (nearest && distance >= nearest.distance) {
-          return;
-        }
-        let blockedRows = blockedColumns.get(candidateColumn);
-        if (blockedRows?.has(candidateRow)) {
-          return;
-        }
-        if (available(x, y, point)) {
-          nearest = { x, y, distance };
-        } else {
-          // Occupancy only grows: a rejected grid position stays blocked for
-          // this footprint, including searches from a neighboring seed cell.
-          if (!blockedRows) {
-            blockedRows = new Set();
-            blockedColumns.set(candidateColumn, blockedRows);
+        // Defer clearance checks for positions that cannot win this search.
+        if (best === -1 || distance < nearestDistance) {
+          if (!available(x, y, point)) {
+            // Occupancy only grows, including searches from nearby cells.
+            if (!blockedColumns.has(candidateColumn)) {
+              blockedColumns.set(candidateColumn, new Set());
+            }
+            blockedColumns.get(candidateColumn).add(candidateRow);
+            return;
           }
-          blockedRows.add(candidateRow);
+          best = lastRing.candidates.length;
+          nearestDistance = distance;
         }
+        lastRing.candidates.push({ x, y });
       }
-      // Occupancy only grows. For the same cell and clearance, an exhausted
-      // ring stays exhausted; dense hubs need not scan that area for each leaf.
+      // Nearby leaves often start in the same cell. Retain the last perimeter
+      // per footprint in tie-breaking order and discard impossible positions.
+      // Distances and clearance still depend on the current point and grid.
+      let nearest;
       let ring = searchedRings.get(searchKey) ?? 0;
       for (; !nearest; ring++) {
-        // Visit only the perimeter, not every cell inside each growing square.
-        for (let offset = -ring; offset <= ring; offset++) {
-          consider(offset, -ring);
-          consider(offset, ring);
+        if (lastRing?.key !== searchKey || lastRing.ring !== ring) {
+          lastRing = { key: searchKey, ring, candidates: [] };
+          footprint.lastRing = lastRing;
+          for (let offset = -ring; offset <= ring; offset++) {
+            addCandidate(offset, -ring);
+            if (ring) {
+              addCandidate(offset, ring);
+            }
+          }
+          for (let offset = 1 - ring; offset < ring; offset++) {
+            addCandidate(-ring, offset);
+            addCandidate(ring, offset);
+          }
+        } else {
+          // Other footprints can occupy a previously clear spot. Check only
+          // the closest one, retiring each blocked candidate at most once.
+          const { candidates } = lastRing;
+          while (candidates.length) {
+            best = closestIndex(candidates, point);
+            const candidate = candidates[best];
+            if (available(candidate.x, candidate.y, point)) {
+              break;
+            }
+            candidates.splice(best, 1);
+            best = -1;
+          }
         }
-        for (let offset = 1 - ring; offset < ring; offset++) {
-          consider(-ring, offset);
-          consider(ring, offset);
+        if (best !== -1) {
+          nearest = lastRing.candidates[best];
+          // A zero-clearance footprint can legitimately reuse the same point.
+          if ((2 * point.radius + gap(point, point)) ** 2 > 0) {
+            lastRing.candidates.splice(best, 1);
+          }
         }
       }
       searchedRings.set(searchKey, ring - 1);
@@ -116,6 +160,11 @@ export function spaceInitialNodeFootprints(points, distances) {
 
 /** Pure coordinates for an application-owned, temporary spanning tree. */
 export function layoutInitialTree(root, radius) {
+  if (root.children?.length === 0) {
+    // D3 centers a lone root at angle π and radius zero. Preserve the signed
+    // coordinates without building a hierarchy and collision grid for it.
+    return [{ index: root.index, x: -0, y: 0 }];
+  }
   const forest = hierarchy(root);
   tree().size([2 * Math.PI, radius])(forest);
   const defaultSpacing = radius / Math.max(1, forest.height);

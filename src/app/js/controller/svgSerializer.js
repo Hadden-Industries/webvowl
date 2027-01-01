@@ -5,6 +5,12 @@ import {
 
 import { namespaces } from "vowl";
 const SVG_NAMESPACE_IRI = namespaces.svg;
+// XML 1.0 Char (section 2.2) excludes most C0 controls, lone surrogates and
+// U+FFFE/U+FFFF. The OWL ingress admits C0 controls in literals, and
+// XMLSerializer copies them unchanged, so drawn labels could make the
+// export unparseable. Only the exported text changes, never the model.
+const XML_1_0_DISALLOWED_CHARACTERS =
+  /[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
 const SVG_SERIALIZER_DEPENDENCY_FIELD_NAMES = Object.freeze([
   "XMLSerializerConstructor",
   "documentObject",
@@ -328,9 +334,9 @@ export function createSvgSerializer(dependencies) {
       );
       serializedSvgDocument.appendChild(serializedSvgRoot);
       throwIfOperationAborted(options.signal);
-      return new XMLSerializerConstructor().serializeToString(
-        serializedSvgDocument,
-      );
+      return new XMLSerializerConstructor()
+        .serializeToString(serializedSvgDocument)
+        .replace(XML_1_0_DISALLOWED_CHARACTERS, "\uFFFD");
     },
   });
 }

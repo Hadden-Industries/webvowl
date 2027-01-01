@@ -16,6 +16,7 @@ Load an ontology, inspect its structure, and export a figure for a paper, lectur
 2. Search for a class or property, select it to inspect its details, and use **Filter** and zoom to explore the graph.
 3. Use **Export** to save SVG for a figure or VOWL JSON for reopening the visualization.
    Turtle and LaTeX exports are also available, marked **alpha**.
+   Use **Download original bytes** to save a retained input document as received.
 
 > [!TIP]
 > If a remote ontology cannot load because its host blocks browser requests (CORS), download the file and upload it through **Ontology**.
@@ -26,11 +27,24 @@ This Hadden Industries continuation moves ontology ingestion and VOWL conversion
 The application can therefore run on **purely static hosting**: a university ontologist can publish it on an existing static website without asking IT to provision and maintain a dedicated Java backend.
 
 No Java conversion service, Docker, or server-side Node.js process is required to serve the built application.
-Local files are parsed in the browser; URL loading still depends on the source host's access rules.
+Local files are parsed in the browser.
+
+### Ontology sources and privacy
+
+The shipped application enables the Hadden Industries ontology cache for remote OWL sources.
+WebVOWL can consult its catalog and look up a source by digest before trying a direct download with browser credentials omitted.
+An unreadable network or CORS response can cause WebVOWL to send the exact source URL to the cache provider for materialization.
+A saved-source check sends the URL and check mode.
+These URLs can include the query and fragment, so use eligible public sources with no secrets in the address.
+
+Local root file bytes stay in the browser.
+Remote imports declared by a local OWL file can follow the same cache path as a remote OWL root.
+A remote canonical VOWL JSON file is fetched directly.
+The [ontology cache consumer guide](docs/ontology-cache/consumer.md) explains the provider policy, **Ontology overview** controls and the operator's direct-only option.
 
 ## Work with an agent
 
-WebVOWL exposes **16 structured tools** through [WebMCP](https://developer.chrome.com/docs/ai/webmcp), letting a compatible browser agent load, summarize, search, reveal temporary neighbourhoods, inspect, frame, arrange, and export the same graph you see.
+WebVOWL exposes **17 structured tools** through [WebMCP](https://developer.chrome.com/docs/ai/webmcp), letting a compatible browser agent load an ontology, cancel a load, and summarize, search, inspect, arrange or export the same graph you see.
 Human controls and agent tools share the same application operations, so you can continue exploring the result yourself.
 
 Ask your agent to:
@@ -56,12 +70,16 @@ Use the runtime selections for this checkout before running setup.
 
 | Runtime | Local requirement                                                              |
 | ------- | ------------------------------------------------------------------------------ |
-| Node.js | Use the exact version in [.node-version](.node-version).                       |
+| Node.js | Use a version supported by npm and the locked dependencies.                    |
 | npm     | Meet the minimum in [package.json](package.json).                              |
 | Python  | Use a stable version at least as recent as [.python-version](.python-version). |
 
 Run `node util/runtimeTargets.mjs` to display the current selections.
+Use [`.node-version`](.node-version) to reproduce the exact Node version used by CI.
 CI uses the npm and Python minimums as its exact reference versions.
+The npm minimum is declared once in `devEngines.packageManager`; [runtime selection](util/runtimeTargets.mjs) derives the CI pin from it.
+Local Node eligibility follows the installed npm and locked dependencies, independently of the exact CI Node reference.
+See [CI runtime selection](docs/continuous-integration.md#select-the-runtimes) to reproduce the checks.
 
 From the repository root, install the development dependencies and start the server.
 
@@ -92,10 +110,27 @@ The complete check validates source and corpus storage, runs the tests, then bui
 `npm run format:check` checks formatting without writing.
 `npm run lint` runs application and Python lint, then checks Markdown and JSON.
 `npm run build` runs application formatting and lint checks before Vite writes to `deploy/`.
-`npm run build:bundle` invokes Vite directly.
+`npm run build:local` runs the Vite build used by CI.
+Both are developer builds.
 
 Use the [CI and quality check guide](docs/continuous-integration.md) to inspect scope, preview formatting, or run the same post-build JSON check as CI.
 For opt-in dependency views and affected Jest feedback, see [Dependency graphs and affected Jest tests](docs/dependency-graph-and-tests.md).
+
+### Build and package a release
+
+Use the [shared static-site build instructions](packages/static-site-build/README.md) to prepare the approved build request for a reviewed signed commit.
+Invoke the approved controller by absolute path as described there.
+Use its release result's candidate root and both digests in packaging and publication.
+
+```sh
+node util/verifyGeneratedRepositoryJson.mjs --public-root "<candidate-root>/dist" --release-manifest "<candidate-root>/release-manifest.json"
+npm run zip -- "<candidate-root>" "<manifest-sha256>" "<evidence-sha256>" "webvowl-<revision>.zip"
+```
+
+The archive contains the sealed public tree under `webvowl/`.
+Python independently verifies all member paths and bytes before the ZIP command replaces the destination.
+The candidate and its private evidence are handed directly to the [shared publication CLI](docs/continuous-integration.md#verify-the-webvowl-mirror).
+Keep the candidate available until both consumers finish.
 
 ### JSON quality and producer ownership
 
@@ -112,11 +147,21 @@ The [JSON policy](.json-quality.json) records write protection, narrow NFC exemp
 Keep general JSON checks separate from corpus storage and VOWL domain validation.
 For comparisons of controller state, view signatures, or archived byte views, see [Graph data comparisons](docs/rendering-performance-follow-up-results.md#compare-graph-data).
 
+### Select shared npm dependencies
+
+The root [package.json](package.json) owns the versions for dependencies shared by the application and the private VOWL workspace.
+The workspace declares those dependencies with `*` and resolves the selections recorded in the root npm lockfile.
+Declare VOWL-only dependencies in [its workspace manifest](packages/vowl/package.json).
+The root `picomatch` declaration selects upstream releases in the supported 4.x range.
+The toolchain tests verify the package that Markdown Quality, Vite, Stylelint, and Dependency Cruiser resolve.
+
 ### Select and verify the OwlAPI dependency
 
 Application and VOWL consumers use the `owlapi` import name.
-Set `dependencies.owlapi` in the root [package.json](package.json) to `npm:PACKAGE_NAME@EXACT_VERSION` for a registry package, or `git+https://github.com/Hadden-Industries/owlapi.git#FULL_40_CHARACTER_COMMIT` for a Git source.
+Set `dependencies.owlapi` in the root [package.json](package.json) to `npm:PACKAGE_NAME@VERSION` for an exact registry version or `npm:PACKAGE_NAME@>=VERSION` for a minimum.
+For a Git source, use `git+https://github.com/Hadden-Industries/owlapi.git#FULL_40_CHARACTER_COMMIT`.
 The root override and private VOWL workspace inherit that selection.
+`npm ci` installs the exact archive recorded in `package-lock.json`.
 
 Regenerate the root lock, then run `npm ci --ignore-scripts` and the consumer checks.
 See [OwlAPI dependency selection](docs/owlapi-git-adoption.md) for payload verification and lock maintenance.
@@ -138,7 +183,7 @@ After an approved change to [.python-version](.python-version), regenerate Ruff'
 ### Test corpus
 
 The corpus tests read `../universal-ontology/dist` beside this checkout.
-CI uses [Universal Ontology at commit `b3984ff`](https://github.com/Hadden-Industries/universal-ontology/tree/b3984ffbfe9b38cca7bd4570aeb3f5bc0fa6f20e) and copies its `src/external`, `src/iso`, `src/iso-iec`, and `src/universal` directories into that repository's `dist/` directory.
+The [CI workflow](.github/workflows/webvowl-ci.yml) pins the Universal Ontology revision and copies its `src/external`, `src/iso`, `src/iso-iec`, and `src/universal` directories into that repository's `dist/` directory.
 Prepare the same static corpus for local full-suite checks, preserving its licence and per-ontology notices.
 An absent corpus is a missing test prerequisite.
 

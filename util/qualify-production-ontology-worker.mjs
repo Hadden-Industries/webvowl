@@ -5,14 +5,25 @@ import { productionManifest } from "./productionPerformance.mjs";
 import { resolve, extname, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-const [runtimePath, devBaseUrl, outputDirectory, firefoxExecutable] =
-  process.argv.slice(2);
+const [
+  runtimePath,
+  devBaseUrl,
+  outputDirectory,
+  firefoxExecutable,
+  productionDirectory,
+] = process.argv.slice(2);
 assert(
   runtimePath && devBaseUrl && outputDirectory,
-  "Usage: node util/qualify-production-ontology-worker.mjs <playwright index.mjs> <dev URL> <evidence directory> [Firefox executable]",
+  "Usage: node util/qualify-production-ontology-worker.mjs <playwright index.mjs> <loopback dev URL> <evidence directory> [Firefox executable] [production directory]",
 );
 const root = fileURLToPath(new URL("../", import.meta.url));
-const deployment = resolve(root, "deploy");
+const deployment = productionDirectory
+  ? resolve(productionDirectory)
+  : resolve(root, "deploy");
+const devUrl = new URL(devBaseUrl);
+assert(["http:", "https:"].includes(devUrl.protocol));
+assert(["127.0.0.1", "localhost", "[::1]"].includes(devUrl.hostname));
+assert.equal(devUrl.username + devUrl.password, "");
 const playwright = await import(pathToFileURL(resolve(runtimePath)).href);
 const fixture = JSON.parse(
   await readFile(
@@ -22,15 +33,20 @@ const fixture = JSON.parse(
     ),
   ),
 );
-const workers = productionManifest(deployment).workers;
+const manifest = productionManifest(deployment);
+const { workers } = manifest;
 assert.equal(workers.length, 1);
 const workerPath = workers[0];
 const workerFile = workerPath.split("/").at(-1);
 const childText =
   "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<> a owl:Ontology .\n<#Child> a owl:Class .\n";
 const receipt = {
-  kind: "actual production worker and native OwlAPI payload; controlled acquired byte/import boundary",
+  kind: "Built production worker and native OwlAPI payload with supplied root bytes and import resolver",
+  startupScope:
+    "Packaged application startup. The cache browser harness exercises remote acquisition separately.",
+  entry: manifest.entry,
   workerFile,
+  workerSha256: manifest.files.find(({ path }) => path === workerPath).sha256,
   results: [],
 };
 const server = createServer(async (request, response) => {
@@ -70,8 +86,19 @@ try {
         : {}),
     });
     try {
-      const page = await browser.newPage();
+      const context = await browser.newContext({ serviceWorkers: "block" });
       const errors = [];
+      const destinations = new Set([base, devUrl.origin]);
+      await context.route("**/*", async (route) => {
+        const url = new URL(route.request().url());
+        if (destinations.has(url.origin)) {
+          await route.continue();
+        } else {
+          errors.push(`Unexpected browser request to ${url.origin}`);
+          await route.abort();
+        }
+      });
+      const page = await context.newPage();
       const requests = [];
       page.on("pageerror", (e) => errors.push(e.stack ?? e.message));
       page.on("request", (r) => requests.push(r.url()));
@@ -82,6 +109,7 @@ try {
             url,
           ),
         ),
+        "Packaged startup should leave the cache acquisition lazy",
       );
       const result = await page.evaluate(
         async ({ workerUrl, fixture, childText, clientUrl }) => {
@@ -148,7 +176,7 @@ try {
           childText,
           clientUrl: new URL(
             "app/js/controller/canonicalVowlWorkerClient.js",
-            devBaseUrl,
+            devUrl,
           ).href,
         },
       );

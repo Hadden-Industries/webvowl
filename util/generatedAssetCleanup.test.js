@@ -204,8 +204,10 @@ test("modified and unowned files stay intact, with a diagnostic for modified own
     files: ["assets/edited.css"],
     hashes: { "assets/edited.css": hash("original") },
   });
+  const legacyReceipt = join(h.output, ".vite/webvowl-production-release.json");
   writeFileSync(join(h.output, "assets/edited.css"), "user edit");
   writeFileSync(join(h.output, "assets/unproven.png"), "unknown origin");
+  writeFileSync(legacyReceipt, "operator-retained receipt");
   h.emit();
   h.finish();
   expect(readFileSync(join(h.output, "assets/edited.css"), "utf8")).toBe(
@@ -214,6 +216,7 @@ test("modified and unowned files stay intact, with a diagnostic for modified own
   expect(readFileSync(join(h.output, "assets/unproven.png"), "utf8")).toBe(
     "unknown origin",
   );
+  expect(readFileSync(legacyReceipt, "utf8")).toBe("operator-retained receipt");
   expect(h.warnings).toContain(
     "Preserved modified generated asset: assets/edited.css",
   );

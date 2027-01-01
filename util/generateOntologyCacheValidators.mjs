@@ -17,14 +17,14 @@ const ajv = new Ajv2020({
 // Ajv resolves standard anchors but omits their keyword declaration in strict mode.
 ajv.addKeyword({ keyword: "$anchor", schemaType: "string" });
 const names = {
-  resolution: "ontology-resolution",
-  pointer: "ontology-source-pointer",
-  version: "ontology-source-version",
-  validation: "ontology-validation",
-  policy: "ontology-loader-policy",
-  materialization: "ontology-materialization-status",
-  refresh: "ontology-refresh-result",
-  error: "ontology-materialization-error",
+  resolution: "ontology-resolution.v1.schema.json",
+  pointer: "ontology-source-pointer.v1.schema.json",
+  version: "ontology-source-version.v1.schema.json",
+  validation: "ontology-validation.v1.schema.json",
+  policy: "ontology-loader-policy.schema.json",
+  materialization: "ontology-materialization-status.v1.schema.json",
+  refresh: "ontology-refresh-result.v1.schema.json",
+  error: "ontology-materialization-error.v1.schema.json",
 };
 for (const name of readdirSync(directory).filter((name) =>
   name.endsWith(".schema.json"),
@@ -36,7 +36,7 @@ let source = standaloneCode(
   Object.fromEntries(
     Object.entries(names).map(([name, file]) => [
       name,
-      `https://haddenindustries.com/ontology/contracts/v1/${file}.v1.schema.json`,
+      `https://haddenindustries.com/ontology/contracts/v1/${file}`,
     ]),
   ),
 );

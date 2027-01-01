@@ -29,6 +29,11 @@ test("exact logical spellings and fragments remain distinct", async () => {
 });
 
 test.each([
+  "",
+  "   ",
+  "[1,",
+  '{"a":',
+  '{"a":true',
   '{"a":1,"a":2}',
   '{"a":1,"\\u0061":2}',
   '{"a":{"b":1,"b":2}}',
@@ -36,6 +41,7 @@ test.each([
   '{"n":9007199254740992}',
   '{"n":1e999}',
   '{"checkedAt":"2026-02-30T00:00:00.000Z"}',
+  '{"items":[{"checkedAt":"2026-02-30T00:00:00.000Z"}]}',
   "\ufeff{}",
   "[".repeat(33) + "0" + "]".repeat(33),
   "{} {}",
@@ -45,11 +51,30 @@ test.each([
   );
 });
 
-test("native JSON construction retains own proto keys and ordered arrays", () => {
+test("metadata keeps own proto keys and ordered arrays", () => {
   const value = parseOntologyCacheJson(
     new TextEncoder().encode('{"__proto__":{"x":1},"items":[true,null,2]}'),
   );
   expect(Object.hasOwn(value, "__proto__")).toBe(true);
   expect(value.items).toEqual([true, null, 2]);
   expect({}.x).toBeUndefined();
+});
+
+test("cache strings retain U+FEFF as data and distinct names stay distinct", () => {
+  const text =
+    '{"a":"\\uFEFF","\uFEFFa":"a\uFEFFb","when":{"checkedAt":"2024-02-29T00:00:00.000Z"}}';
+  expect(parseOntologyCacheJson(new TextEncoder().encode(text))).toEqual(
+    JSON.parse(text),
+  );
+});
+
+test("cache admission preserves negative zero and exactly 32 levels", () => {
+  const bytes = new TextEncoder().encode(
+    "[".repeat(32) + "-0" + "]".repeat(32),
+  );
+  let value = parseOntologyCacheJson(bytes);
+  for (let i = 0; i < 32; i++) {
+    value = value[0];
+  }
+  expect(value).toBe(-0);
 });

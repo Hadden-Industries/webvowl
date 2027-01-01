@@ -1,4 +1,4 @@
-import { isIri } from "@hyperjump/uri";
+import { isIri, isIriReference } from "../iri.js";
 import { OWLManager } from "owlapi/apibinding";
 import { IRI, OWLOntologyLoaderConfiguration } from "owlapi/model";
 import { StringDocumentSource, UnloadableImportError } from "owlapi/io";
@@ -6,6 +6,12 @@ import { OWLDocumentFormats } from "owlapi/formats";
 import { fail, VowlError } from "../errors.js";
 import { limitCode, optionRecord } from "../resourceBudget.js";
 import { checkString, snapshotBytes } from "../snapshot.js";
+import {
+  missingLocalBase,
+  prepareLocalJsonLd,
+  requireResolvedLocalSource,
+  requireUnambiguousLocalBase,
+} from "./localBase.js";
 
 const domExceptionName = Object.getOwnPropertyDescriptor(
   DOMException.prototype,
@@ -65,12 +71,39 @@ export function documentContext(
   checkString(documentIri, `${pointer}/documentIri`, budget);
   return {
     documentIRI: IRI.create(documentIri),
-    ...(automatic && mediaType === undefined
+    ...formatContext(mediaType, pointer, automatic),
+  };
+}
+
+function formatContext(mediaType, pointer, automatic) {
+  return automatic && mediaType === undefined
+    ? {}
+    : {
+        contentType: mediaType,
+        format: resolveDocumentFormat(mediaType, pointer),
+      };
+}
+
+/** The user's fallback is parser context. A locally selected root has no retrieval IRI. */
+export function localDocumentContext(
+  { documentIri, fallbackBaseIri, mediaType },
+  budget,
+) {
+  if (documentIri !== undefined) {
+    fail("OPTION_INVALID", "/documentIri");
+  }
+  if (fallbackBaseIri !== undefined) {
+    if (typeof fallbackBaseIri !== "string" || !isIri(fallbackBaseIri)) {
+      fail("OPTION_INVALID", "/fallbackBaseIri");
+    }
+    checkString(fallbackBaseIri, "/fallbackBaseIri", budget);
+  }
+  return {
+    localSource: { fallbackBaseIri: fallbackBaseIri ?? null },
+    ...(fallbackBaseIri === undefined
       ? {}
-      : {
-          contentType: mediaType,
-          format: resolveDocumentFormat(mediaType, pointer),
-        }),
+      : { documentIRI: IRI.create(fallbackBaseIri) }),
+    ...formatContext(mediaType, "", true),
   };
 }
 
@@ -253,12 +286,31 @@ function loadingFailure(error, budget) {
 /** A fresh manager owns one closure; the caller callback is the only acquisition capability. */
 export async function loadClosure(bytes, context, options, budget, policy) {
   let boundaryFailure;
+  const source = sourceFor(bytes, context);
+  const unbasedLocal =
+    context.localSource && context.localSource.fallbackBaseIri === null;
   policy.observeSource?.(bytes, context);
   const manager = OWLManager.createOWLOntologyManager({
     documentLoader: {
       async load(_retrievalIri, request) {
         try {
           budget.check();
+          const parentIri = request.importingDocumentIRI?.value;
+          const importingDocumentIri =
+            context.localSource && parentIri === context.documentIRI?.value
+              ? null
+              : parentIri;
+          if (
+            context.localSource &&
+            importingDocumentIri === null &&
+            !isIri(request.importIRI.value)
+          ) {
+            fail(
+              unbasedLocal && isIriReference(request.importIRI.value)
+                ? "MAPPING_BASE_REQUIRED"
+                : "MAPPING_SYNTAX_INVALID",
+            );
+          }
           if (!options.resolveImport) {
             return undefined;
           }
@@ -270,7 +322,7 @@ export async function loadClosure(bytes, context, options, budget, policy) {
                 options.resolveImport(
                   request.importIRI.value,
                   Object.freeze({
-                    importingDocumentIri: request.importingDocumentIRI.value,
+                    importingDocumentIri,
                     signal: budget.signal,
                   }),
                 ),
@@ -326,9 +378,15 @@ export async function loadClosure(bytes, context, options, budget, policy) {
             "/resolveImport",
             policy.automaticFormats === true,
           );
+          if (
+            context.localSource?.fallbackBaseIri ===
+            importedContext.documentIRI.value
+          ) {
+            fail("MAPPING_LOCAL_BASE_COLLISION");
+          }
           policy.observeSource?.(snapshot, importedContext, {
             requestedIri: request.importIRI.value,
-            parentDocumentIri: request.importingDocumentIRI.value,
+            parentDocumentIri: importingDocumentIri,
           });
           return sourceFor(snapshot, importedContext);
         } catch (error) {
@@ -352,12 +410,70 @@ export async function loadClosure(bytes, context, options, budget, policy) {
     signal: budget.signal,
     ...loaderLimits(budget),
   });
+  async function probeLocalDocument(formatKey, baseIri) {
+    const format = Object.values(OWLDocumentFormats).find(
+      ({ key }) => key === formatKey,
+    );
+    const diagnosticManager = OWLManager.createOWLOntologyManager();
+    const diagnosticSource = new StringDocumentSource(source.getText(), {
+      documentIRI: IRI.create(baseIri),
+      format,
+    });
+    try {
+      const loaded =
+        await diagnosticManager.loadOntologyGraphFromOntologyDocument(
+          diagnosticSource,
+          configuration.with({ remoteImports: false }),
+        );
+      return {
+        loaded,
+        format: diagnosticManager.getOntologyFormat(loaded.ontology),
+      };
+    } catch (error) {
+      budget.check();
+      budget.reportHostLimit(error);
+      if (error.code === "RESOURCE_LIMIT_EXCEEDED") {
+        dependencyLimitFailure(error.resource, "owl-loading");
+      }
+      return undefined;
+    }
+  }
   try {
     const startedAt = performance.now();
+    const jsonLd = context.localSource
+      ? await waitForResult(
+          prepareLocalJsonLd(
+            source.getText(),
+            context.format?.key,
+            context.localSource.fallbackBaseIri,
+            budget,
+          ),
+          budget,
+        )
+      : undefined;
+    const parserSource =
+      jsonLd === undefined
+        ? source
+        : new StringDocumentSource(jsonLd, {
+            ...context,
+            format: OWLDocumentFormats.JSON_LD,
+          });
+    let parserConfiguration = configuration;
+    if (jsonLd !== undefined) {
+      // Acquired bytes, including imports, still count against inputBytes at
+      // snapshotBytes. A larger internal representation is temporary data.
+      const normalizedBytes = new TextEncoder().encode(jsonLd).byteLength;
+      budget.charge("totalStringBytes", normalizedBytes);
+      if (normalizedBytes > configuration.maxInputBytes) {
+        parserConfiguration = configuration.with({
+          maxInputBytes: normalizedBytes,
+        });
+      }
+    }
     const loaded = await waitForResult(
       manager.loadOntologyGraphFromOntologyDocument(
-        sourceFor(bytes, context),
-        configuration,
+        parserSource,
+        parserConfiguration,
       ),
       budget,
     );
@@ -368,11 +484,31 @@ export async function loadClosure(bytes, context, options, budget, policy) {
     if (boundaryFailure) {
       throw boundaryFailure;
     }
-    for (const { context: loadedContext } of loaded.documents) {
+    if (context.localSource) {
+      requireResolvedLocalSource(
+        loaded,
+        manager.getOntologyFormat(loaded.ontology),
+        context.localSource.fallbackBaseIri,
+        budget,
+      );
+    }
+    if (context.localSource?.fallbackBaseIri) {
+      requireUnambiguousLocalBase(
+        loaded,
+        context.localSource.fallbackBaseIri,
+        budget,
+      );
+    }
+    for (const { ontology, context: loadedContext } of loaded.documents) {
       budget.check();
       for (const diagnostic of loadedContext.diagnostics) {
         if (policy.observeDiagnostic) {
-          policy.observeDiagnostic(diagnostic, loadedContext);
+          policy.observeDiagnostic(
+            diagnostic,
+            context.localSource && ontology === loaded.ontology
+              ? context
+              : loadedContext,
+          );
         } else if (diagnostic.code === "MISSING_IMPORT") {
           policy.recover(
             "MAPPING_IMPORT_UNRESOLVED",
@@ -392,6 +528,32 @@ export async function loadClosure(bytes, context, options, budget, policy) {
   } catch (error) {
     if (boundaryFailure) {
       throw boundaryFailure;
+    }
+    if (unbasedLocal && !(error instanceof VowlError)) {
+      budget.check();
+      if (
+        await waitForResult(
+          missingLocalBase(
+            error,
+            source.getText(),
+            context.format?.key,
+            budget,
+            probeLocalDocument,
+          ),
+          budget,
+        )
+      ) {
+        const location = {};
+        for (const name of ["line", "column"]) {
+          if (Number.isSafeInteger(error[name]) && error[name] > 0) {
+            location[name] = error[name];
+          }
+        }
+        fail("MAPPING_BASE_REQUIRED", undefined, {
+          stage: "owl-loading",
+          ...location,
+        });
+      }
     }
     loadingFailure(error, budget);
   }

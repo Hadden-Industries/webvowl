@@ -2,8 +2,9 @@
 // Native API composition informed by markdown-quality at 0fac1db72856c7579625562c4a145f0801b2fb80.
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
+  constants,
   existsSync,
   lstatSync,
   realpathSync,
@@ -28,6 +29,17 @@ import {
   sep,
 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { HtmlValidate, Parser, StaticConfigLoader } from "html-validate";
+import {
+  observeFileDependencies,
+  observeWorkflowFiles,
+} from "./dependency-file-observations.mjs";
+import {
+  dependencyView,
+  focusDependencyView,
+  graphOutputBytes,
+} from "./dependency-view.mjs";
+import { graphPackages } from "./graph-toolchain-versions.mjs";
 
 const self = fileURLToPath(import.meta.url);
 export const repositoryRoot = resolve(dirname(self), "..");
@@ -36,7 +48,7 @@ export const limits = Object.freeze({
   sources: 4096,
   fileBytes: 8 * 1024 * 1024,
   sourceBytes: 64 * 1024 * 1024,
-  graphBytes: 16 * 1024 * 1024,
+  graphBytes: graphOutputBytes,
   analysisMs: 30000,
   discoveryMs: 120000,
   testMs: 600000,
@@ -101,33 +113,62 @@ export function readOwned(root, path, maximum = limits.fileBytes) {
   return readFileSync(target);
 }
 
-// Non-source assets can be large. Hash them in fixed storage instead of buffering them.
-function hashOwned(root, path) {
+export function locateOwnedFile(root, path) {
   safePath(path);
   let target = root;
+  let version;
   for (const part of ["", ...path.split("/")]) {
     target = join(target, part);
-    if (lstatSync(target).isSymbolicLink())
-      throw new Error(`Linked input:${path}`);
+    version = lstatSync(target, { bigint: true });
+    if (version.isSymbolicLink()) throw new Error(`Linked input:${path}`);
   }
+  if (!version.isFile()) throw new Error(`Non-file input:${path}`);
   if (!isInside(realpathSync(root), realpathSync(target)))
     throw new Error(`Escaped input:${path}`);
-  const descriptor = openSync(target, "r");
+  return { target, version };
+}
+
+/** Compare file identity and observable version without relying on timestamp precision in Number. */
+export function sameFileVersion(left, right) {
+  return (
+    left.isFile() &&
+    right.isFile() &&
+    left.dev === right.dev &&
+    left.ino === right.ino &&
+    left.size === right.size &&
+    left.mtimeNs === right.mtimeNs &&
+    left.ctimeNs === right.ctimeNs
+  );
+}
+
+// Non-source assets can be large. Hash them in fixed storage instead of buffering them.
+export function hashOwned(root, path, buffer = Buffer.alloc(65536)) {
+  const { target, version } = locateOwnedFile(root, path);
+  // A leaf may change after lstat. Do not follow or block on its replacement.
+  const flags =
+    constants.O_RDONLY |
+    (constants.O_NOFOLLOW ?? 0) |
+    (constants.O_NONBLOCK ?? 0);
+  const descriptor = openSync(target, flags);
   try {
-    const before = fstatSync(descriptor);
-    if (!before.isFile()) throw new Error(`Non-file input:${path}`);
-    const hash = createHash("sha256"),
-      buffer = Buffer.alloc(65536);
-    let size;
-    while ((size = readSync(descriptor, buffer, 0, buffer.length, null)))
+    const changed = () => new Error(`Input changed during capture:${path}`);
+    const before = fstatSync(descriptor, { bigint: true });
+    if (!sameFileVersion(before, version)) throw changed();
+    const hash = createHash("sha256");
+    let size,
+      total = 0n;
+    while ((size = readSync(descriptor, buffer, 0, buffer.length, null))) {
+      total += BigInt(size);
+      if (total > before.size) throw changed();
       hash.update(buffer.subarray(0, size));
-    const after = fstatSync(descriptor);
+    }
+    const after = fstatSync(descriptor, { bigint: true });
     if (
-      before.size !== after.size ||
-      before.mtimeMs !== after.mtimeMs ||
-      before.ctimeMs !== after.ctimeMs
+      total !== before.size ||
+      !sameFileVersion(before, after) ||
+      !sameFileVersion(before, locateOwnedFile(root, path).version)
     )
-      throw new Error("Input changed during capture");
+      throw changed();
     return hash.digest("hex");
   } finally {
     closeSync(descriptor);
@@ -144,17 +185,13 @@ const gitExecutable = (process.env.PATH ?? process.env.Path ?? "")
       lstatSync(path).isFile() &&
       !isInside(repositoryRoot, realpathSync(path)),
   );
-export function git(root, args, binary = false, options = {}) {
+function gitInvocation(root, args) {
   if (!gitExecutable) throw new Error("Host Git unavailable");
-  const result = spawnSync(
-    gitExecutable,
-    ["--no-pager", "--no-optional-locks", ...args],
-    {
+  return {
+    executable: gitExecutable,
+    arguments: ["--no-pager", "--no-optional-locks", ...args],
+    options: {
       cwd: root,
-      encoding: binary ? undefined : "utf8",
-      timeout: 10000,
-      maxBuffer: options.maxBuffer ?? limits.graphBytes,
-      input: options.input,
       windowsHide: true,
       env: {
         ...Object.fromEntries(
@@ -166,7 +203,27 @@ export function git(root, args, binary = false, options = {}) {
         GIT_TERMINAL_PROMPT: "0",
       },
     },
-  );
+  };
+}
+
+/** Start a cancellable Git read whose work scales with the selected inputs. */
+export function startReadOnlyGit(root, args, signal) {
+  const invocation = gitInvocation(root, args);
+  return spawn(invocation.executable, invocation.arguments, {
+    ...invocation.options,
+    signal,
+  });
+}
+
+export function git(root, args, binary = false, options = {}) {
+  const invocation = gitInvocation(root, args);
+  const result = spawnSync(invocation.executable, invocation.arguments, {
+    ...invocation.options,
+    encoding: binary ? undefined : "utf8",
+    timeout: 10000,
+    maxBuffer: options.maxBuffer ?? limits.graphBytes,
+    input: options.input,
+  });
   if (result.error || result.status !== 0)
     throw new Error(`Git observation unavailable:${args[0]}`);
   return result.stdout;
@@ -278,6 +335,69 @@ export function assertUnchanged(root, before) {
     throw new Error("Candidate input drift");
 }
 
+/** Admit reviewed impact policy as data for both graph consumers. */
+export function readImpactPolicy(
+  root,
+  bytes = readOwned(root, ".test-impact.json"),
+) {
+  const policy = JSON.parse(bytes);
+  const fields = [
+    "schemaVersion",
+    "fullDomains",
+    "fullFiles",
+    "boundaryFiles",
+    "relations",
+  ];
+  if (
+    policy.schemaVersion !== 1 ||
+    Object.keys(policy).length !== fields.length ||
+    fields.some((key) => !Object.hasOwn(policy, key))
+  )
+    throw new Error("Invalid impact policy fields");
+  for (const key of ["fullDomains", "fullFiles", "boundaryFiles"]) {
+    if (
+      !Array.isArray(policy[key]) ||
+      policy[key].length > 128 ||
+      new Set(policy[key]).size !== policy[key].length
+    )
+      throw new Error("Invalid policy:" + key);
+    for (const path of policy[key])
+      safePath(key === "fullDomains" ? path.replace(/\/$/u, "") : path);
+  }
+  for (const path of policy.boundaryFiles) readOwned(root, path);
+  if (
+    !Array.isArray(policy.relations) ||
+    policy.relations.length > 128 ||
+    new Set(policy.relations.map((rule) => rule.id)).size !==
+      policy.relations.length
+  )
+    throw new Error("Invalid relation inventory");
+  const relationKeys = [
+    "id",
+    "dependency",
+    "consumer",
+    "kind",
+    "evidence",
+    "fixture",
+  ];
+  for (const rule of policy.relations) {
+    if (
+      Object.keys(rule).length !== relationKeys.length ||
+      relationKeys.some(
+        (key) =>
+          typeof rule[key] !== "string" ||
+          !rule[key].trim() ||
+          rule[key].length > 1024,
+      )
+    )
+      throw new Error("Invalid declared relation");
+    safePath(rule.dependency.replace(/\/$/u, ""));
+    safePath(rule.consumer);
+    readOwned(root, rule.consumer);
+  }
+  return policy;
+}
+
 function admittedGraphConfig(root) {
   const config = JSON.parse(readOwned(root, ".dependency-cruiser.json"));
   if (
@@ -292,6 +412,27 @@ function admittedGraphConfig(root) {
   )
     throw new Error("Executable or unsupported graph configuration");
   return config;
+}
+
+function runGraphWorker(root, command, request, failure) {
+  const child = spawnSync(
+    process.execPath,
+    ["--max-old-space-size=256", self, command],
+    {
+      cwd: root,
+      input: JSON.stringify(request),
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: limits.analysisMs,
+      maxBuffer: limits.graphBytes,
+      env: { ...process.env, NODE_OPTIONS: "", NODE_PATH: "" },
+    },
+  );
+  if (child.error || child.status !== 0)
+    throw new Error(
+      failure + ":" + (child.error?.code ?? child.stderr.slice(0, 1500)),
+    );
+  return JSON.parse(child.stdout);
 }
 
 /** The worker imports only the installed analyzer, never the captured candidate. */
@@ -340,29 +481,12 @@ export function captureGraph(
     )
   )
     throw new Error("Unproved workspace exports");
-  const child = spawnSync(
-    process.execPath,
-    ["--max-old-space-size=256", self, "--capture-worker"],
-    {
-      cwd: root,
-      input: JSON.stringify({
-        root,
-        roots,
-        config: admittedGraphConfig(controls),
-        vendors,
-      }),
-      encoding: "utf8",
-      windowsHide: true,
-      timeout: limits.analysisMs,
-      maxBuffer: limits.graphBytes,
-      env: { ...process.env, NODE_OPTIONS: "", NODE_PATH: "" },
-    },
+  const graph = runGraphWorker(
+    root,
+    "--capture-worker",
+    { root, roots, config: admittedGraphConfig(controls), vendors },
+    "Graph capture failed",
   );
-  if (child.error || child.status !== 0)
-    throw new Error(
-      `Graph capture failed:${child.error?.code ?? child.stderr.slice(0, 1500)}`,
-    );
-  const graph = JSON.parse(child.stdout);
   const records = new Set(graph.modules.map((module) => module.source));
   if (
     records.size !== graph.modules.length ||
@@ -410,6 +534,84 @@ export async function nativeReach(graph, seeds) {
   return JSON.parse(result.output);
 }
 
+const isWorkflow = (path) => /^\.github\/workflows\/[^/]+\.ya?ml$/u.test(path);
+export const isGraphMetadata = (path) =>
+  path === "src/index.html" || isWorkflow(path);
+export const dependencyViewBytes = (graph) =>
+  JSON.stringify(graph, null, 2) + "\n";
+
+/** Report the libraries used by this analyzer, including during disposable-checkout analysis. */
+export function installedGraphVersions() {
+  return Object.fromEntries(
+    graphPackages.map((name) => [
+      name,
+      JSON.parse(
+        readFileSync(
+          join(repositoryRoot, "node_modules", name, "package.json"),
+        ),
+      ).version,
+    ]),
+  );
+}
+
+function freezeWorkerView(value) {
+  if (value && typeof value === "object") {
+    for (const item of Object.values(value)) freezeWorkerView(item);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+/** Bound the typed observation of the same source snapshot as the native graph. */
+export function captureDependencyView(root, { native, paths, policy }) {
+  const view = runGraphWorker(
+    root,
+    "--typed-view-worker",
+    { root, native, paths, policy },
+    "Typed graph capture failed",
+  );
+  return freezeWorkerView(view);
+}
+
+function observeDependencyView({ root, native, paths, policy }) {
+  const owned = new Set(
+    paths.filter((path) => authoredRole(path) !== "excluded"),
+  );
+  const sources = native.modules
+    .map((module) => module.source)
+    .filter((source) => owned.has(source) && isJavaScript(source));
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const readSource = (source) => decoder.decode(readOwned(root, source));
+  const indexHtml = (source) => {
+    // The static loader does not resolve any executable or candidate configuration.
+    const config = new StaticConfigLoader({ elements: ["html5"], rules: {} });
+    const validator = new HtmlValidate(config);
+    const parser = new Parser(validator.getConfigForSync("inline"));
+    const document = parser.parseHtml(readSource(source));
+    return document
+      .querySelectorAll("link[href], script[src]")
+      .map((element) => ({
+        path:
+          element.getAttributeValue("href") ?? element.getAttributeValue("src"),
+        line: element.location.line,
+      }));
+  };
+  const observations = observeFileDependencies(sources, readSource, owned, {
+    validatePath: safePath,
+    indexHtml,
+  });
+  for (const source of [...owned].filter(isWorkflow).sort()) {
+    const workflow = observeWorkflowFiles(source, readSource(source), safePath);
+    observations.edges.push(...workflow.edges);
+    observations.diagnostics.push(...workflow.diagnostics);
+  }
+  const view = dependencyView(native, owned, policy.relations, observations);
+  const bytes = dependencyViewBytes(view);
+  if (Buffer.byteLength(bytes) > limits.graphBytes)
+    throw new Error("Typed dependency view exceeds the graph output budget");
+  return bytes;
+}
+
 /** Reserve the exact destination exclusively, including against competing callers. */
 export function reserveOutput(root, output) {
   output = resolve(output);
@@ -435,20 +637,38 @@ export function reserveOutput(root, output) {
   return output;
 }
 
-export async function writeBundle(root, output) {
+export async function writeBundle(root, output, { focus } = {}) {
   const before = snapshot(root);
+  const toolVersions = installedGraphVersions();
   const graph = captureGraph(root);
+  const policyBytes = readOwned(root, ".test-impact.json");
+  const view = captureDependencyView(root, {
+    native: graph,
+    paths: before.files.filter((file) => file.sha256).map((file) => file.path),
+    policy: readImpactPolicy(root, policyBytes),
+  });
   const { format } = await import("dependency-cruiser");
   const graphBytes = JSON.stringify(graph, null, 2) + "\n";
   const graphDigest = sha256(graphBytes);
+  const typedBytes = dependencyViewBytes(view);
+  const typedGraphDigest = sha256(typedBytes);
   const files = {
     "graph.json": graphBytes,
+    "dependencies.json": typedBytes,
     "policy-findings.json":
       JSON.stringify(graph.summary.violations, null, 2) + "\n",
-    "declared-relations.json": readOwned(root, ".test-impact.json").toString(
-      "utf8",
-    ),
+    "declared-relations.json": policyBytes.toString("utf8"),
   };
+  if (focus !== undefined) {
+    if (!focus.startsWith("artifact:") && !focus.startsWith("check:"))
+      safePath(focus);
+    const report = focusDependencyView(view, focus);
+    files["focus.json"] =
+      JSON.stringify({ ...report, graphDigest: typedGraphDigest }, null, 2) +
+      "\n";
+    if (Buffer.byteLength(files["focus.json"]) > limits.graphBytes)
+      throw new Error("Focus paths exceed the graph output budget");
+  }
   for (const [name, filter] of Object.entries({
     overview: {},
     runtime: { includeOnly: "^(src/|packages/vowl/src/)" },
@@ -461,6 +681,11 @@ export async function writeBundle(root, output) {
   const staging = mkdtempSync(join(output, ".incomplete-"));
   for (const [path, content] of Object.entries(files))
     writeFileSync(join(staging, path), content, { flag: "wx" });
+  for (const [path, content] of Object.entries(files))
+    if (sha256(readFileSync(join(staging, path))) !== sha256(content))
+      throw new Error(
+        "Graph bundle member changed before publication: " + path,
+      );
   assertUnchanged(root, before);
   writeFileSync(
     join(staging, "provenance.json"),
@@ -469,19 +694,14 @@ export async function writeBundle(root, output) {
         schemaVersion: 1,
         complete: true,
         context:
-          "node/import; browser transformations and declared relations are separate",
+          "Native Node imports and typed file, browser and output observations",
         candidate: before,
         runtime: process.version,
         platform: process.platform,
-        analyzer: JSON.parse(
-          readFileSync(
-            join(
-              repositoryRoot,
-              "node_modules/dependency-cruiser/package.json",
-            ),
-          ),
-        ).version,
+        analyzer: toolVersions["dependency-cruiser"],
+        toolVersions,
         graphDigest,
+        typedGraphDigest,
         files: Object.fromEntries(
           Object.entries(files).map(([path, content]) => [
             path,
@@ -499,8 +719,10 @@ export async function writeBundle(root, output) {
   // The exclusively owned parent keeps publication separate from destination reservation.
   // Readers see either no bundle or the whole validated directory, on the same filesystem.
   assertUnchanged(root, before);
+  if (!isDeepStrictEqual(toolVersions, installedGraphVersions()))
+    throw new Error("Installed graph toolchain drift");
   renameSync(staging, join(output, "bundle"));
-  return graph;
+  return { graph, view };
 }
 
 async function captureWorker() {
@@ -536,21 +758,31 @@ if (process.argv[1] && resolve(process.argv[1]) === self) {
   try {
     if (process.argv[2] === "--capture-worker" && process.argv.length === 3)
       await captureWorker();
-    else {
-      if (process.argv.length !== 4 || process.argv[2] !== "--output")
-        throw new Error(
-          "Usage: graph:dependencies -- --output <new external directory>",
-        );
-      const graph = await writeBundle(repositoryRoot, process.argv[3]);
+    else if (
+      process.argv[2] === "--typed-view-worker" &&
+      process.argv.length === 3
+    )
       process.stdout.write(
-        `Captured ${graph.modules.length} modules; ${graph.summary.violations.length} native findings\n`,
+        observeDependencyView(JSON.parse(readFileSync(0, "utf8"))),
       );
+    else {
       if (
-        graph.summary.violations.some(
-          (finding) => finding.rule.severity === "error",
-        )
+        (process.argv.length !== 4 &&
+          !(process.argv.length === 6 && process.argv[4] === "--focus")) ||
+        process.argv[2] !== "--output"
       )
-        process.exitCode = 1;
+        throw new Error(
+          "Usage: graph:dependencies -- --output <new external directory> [--focus <literal node>]",
+        );
+      const { graph, view } = await writeBundle(
+        repositoryRoot,
+        process.argv[3],
+        { focus: process.argv[5] },
+      );
+      process.stdout.write(
+        `Captured ${graph.modules.length} modules and ${view.edges.length} typed relationships; ${view.blockingFindings.length} blocking findings\n`,
+      );
+      if (view.blockingFindings.length) process.exitCode = 1;
     }
   } catch (error) {
     console.error(error.message);

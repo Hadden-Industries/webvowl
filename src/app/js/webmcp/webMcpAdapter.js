@@ -1,6 +1,7 @@
 import {
   WEB_MCP_TOOL_DEFINITIONS,
   createWebMcpToolDispatch,
+  projectWebMcpToolFailure,
 } from "./webMcpToolContracts.js";
 
 // Registers this page's declared tools with the host, and withdraws them when the
@@ -75,9 +76,20 @@ export function registerWebMcpTools({
     });
   }
 
-  const { callWebMcpTool } = createWebMcpToolDispatch({
+  let { callWebMcpTool } = createWebMcpToolDispatch({
     webVowlController: controller,
   });
+
+  function retire(reason) {
+    if (lifecycleController.signal.aborted) {
+      return;
+    }
+    // Abort can synchronously notify the host while it still owns callbacks.
+    isAvailable = false;
+    availabilityReason = reason;
+    callWebMcpTool = undefined;
+    lifecycleController.abort();
+  }
 
   const whenRegistered = (async () => {
     try {
@@ -86,7 +98,7 @@ export function registerWebMcpTools({
         // leaves the host holding only what it already accepted, which the
         // lifecycle signal then withdraws.
         if (lifecycleController.signal.aborted) {
-          break;
+          return;
         }
         await modelContext.registerTool(
           {
@@ -94,21 +106,24 @@ export function registerWebMcpTools({
             description: toolDefinition.description,
             inputSchema: toolDefinition.inputSchema,
             annotations: toolDefinition.annotations,
-            // A call's own cancellation reaches the controller; the page's
-            // lifecycle signal governs the registration, not the operation.
-            execute: async (toolInput, { signal } = {}) =>
-              callWebMcpTool(toolDefinition.name, toolInput, { signal }),
+            // An admitted call keeps the cancellation supplied by its caller.
+            execute: async (toolInput, options) =>
+              isAvailable
+                ? callWebMcpTool(toolDefinition.name, toolInput, options)
+                : projectWebMcpToolFailure(toolDefinition.name),
           },
           { signal: lifecycleController.signal },
         );
       }
-      isAvailable = !lifecycleController.signal.aborted;
-      availabilityReason = lifecycleController.signal.aborted
-        ? WEB_MCP_AVAILABILITY_REASONS.unsupported
-        : WEB_MCP_AVAILABILITY_REASONS.available;
+      if (!lifecycleController.signal.aborted) {
+        availabilityReason = WEB_MCP_AVAILABILITY_REASONS.available;
+        isAvailable = true;
+      }
     } catch (registrationError) {
-      isAvailable = false;
-      availabilityReason = WEB_MCP_AVAILABILITY_REASONS.registrationFailed;
+      if (lifecycleController.signal.aborted) {
+        return;
+      }
+      retire(WEB_MCP_AVAILABILITY_REASONS.registrationFailed);
       // One bounded line, and no retry: a host that refused once will refuse
       // again, and a loop would only fill the console.
       consoleObject?.warn?.(
@@ -128,8 +143,7 @@ export function registerWebMcpTools({
     },
     whenRegistered,
     dispose() {
-      lifecycleController.abort();
-      isAvailable = false;
+      retire(WEB_MCP_AVAILABILITY_REASONS.unsupported);
     },
   });
 }

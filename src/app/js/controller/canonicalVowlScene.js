@@ -1,4 +1,4 @@
-import { isIri } from "@hyperjump/uri";
+import { isIri } from "vowl/iri";
 import { createCanonicalVowlInitialPositions } from "./canonicalVowlInitialPositions.js";
 
 const POSITIONABLE = new Set(["class-node", "datatype-node", "label"]);

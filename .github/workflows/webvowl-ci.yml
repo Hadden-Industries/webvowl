@@ -9,7 +9,7 @@ permissions:
 jobs:
   scope:
     name: Select relevant checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -28,7 +28,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -73,12 +73,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        os: [ubuntu-26.04, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -100,14 +100,14 @@ jobs:
     needs: scope
     if: needs.scope.outputs.reuse != 'true'
     name: Markdown checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -120,13 +120,13 @@ jobs:
 
   corpus:
     name: Corpus storage
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -143,12 +143,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
+        os: [ubuntu-26.04, windows-2025]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -157,15 +157,21 @@ jobs:
           node util/installSelectedNpm.mjs
           npm ci --ignore-scripts
       - run: npm run test:json
-      - name: Produce current Vite JSON outputs without formatting source
-        run: npm run build:bundle
-      - name: Require every owned physical, logical and generated JSON document
-        run: node util/verifyGeneratedRepositoryJson.mjs
+      - name: Build current Vite output for application checks
+        run: npm run build:local
+      - name: Copy Vite-owned bytes into an unsigned CI fixture
+        run: node util/createGeneratedJsonCiFixture.mjs deploy deploy/.vite/webvowl-generated-assets.json "${{ runner.temp }}/webvowl-ci-release-fixture"
+      - name: Check both generated layouts and the repository JSON corpus
+        run: >-
+          node util/verifyGeneratedRepositoryJson.mjs
+          --public-root deploy --vite-manifest deploy/.vite/webvowl-generated-assets.json
+          --release-public-root "${{ runner.temp }}/webvowl-ci-release-fixture/dist"
+          --release-manifest "${{ runner.temp }}/webvowl-ci-release-fixture/release-manifest.json"
 
   application:
     needs: [scope, corpus]
     if: needs.scope.outputs.full == 'true' && needs.scope.outputs.reuse != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     defaults:
       run:
@@ -192,7 +198,7 @@ jobs:
         run: |
           mkdir -p dist
           cp -a src/external src/iso src/iso-iec src/universal dist/
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: webvowl/.node-version
           package-manager-cache: false
@@ -200,6 +206,11 @@ jobs:
         run: |
           node util/installSelectedNpm.mjs
           npm ci --ignore-scripts
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: webvowl/.python-version
+      - name: Create isolated Python environment for ZIP readback
+        run: python -m venv .venv
       - run: npm run build
       - run: npm test -- --runInBand
       - name: Check deterministic production byte and worker-closure budgets
@@ -209,13 +220,13 @@ jobs:
     name: WebVOWL application
     if: always()
     needs: [scope, application, tooling, documentation, corpus, json]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false

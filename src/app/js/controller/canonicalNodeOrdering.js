@@ -31,20 +31,27 @@ export function previewNodeOrderingKeys(inspection) {
   };
 }
 
-// Indexed frontier: priority changes touch only neighbors of the emitted node.
-// The same bounded queue merges component heads; no stale heap entries accrue.
+// Each private row belongs to at most one frontier. Keep its heap position
+// on the row so moving it never needs a second lookup or a stale heap entry.
 class RankingFrontier {
   constructor(compare) {
     this.compare = compare;
     this.rows = [];
-    this.positions = new Map();
   }
   swap(a, b) {
     [this.rows[a], this.rows[b]] = [this.rows[b], this.rows[a]];
-    this.positions.set(this.rows[a], a);
-    this.positions.set(this.rows[b], b);
+    this.rows[a].heapIndex = a;
+    this.rows[b].heapIndex = b;
   }
-  up(index) {
+  // A queued node only gains selected neighbors. Component heads are removed
+  // before their priority changes, so both insertions and updates only rise.
+  insertOrPromote(row) {
+    let index = row.heapIndex;
+    if (index === -1) {
+      index = this.rows.length;
+      row.heapIndex = index;
+      this.rows.push(row);
+    }
     while (index > 0) {
       const parent = Math.floor((index - 1) / 2);
       if (this.compare(this.rows[index], this.rows[parent]) >= 0) {
@@ -53,7 +60,6 @@ class RankingFrontier {
       this.swap(index, parent);
       index = parent;
     }
-    return index;
   }
   down(index) {
     for (;;) {
@@ -73,22 +79,13 @@ class RankingFrontier {
       index = best;
     }
   }
-  update(row) {
-    let index = this.positions.get(row);
-    if (index === undefined) {
-      index = this.rows.length;
-      this.rows.push(row);
-      this.positions.set(row, index);
-    }
-    this.down(this.up(index));
-  }
   take() {
     const first = this.rows[0];
     const last = this.rows.pop();
-    this.positions.delete(first);
+    first.heapIndex = -1;
     if (this.rows.length) {
       this.rows[0] = last;
-      this.positions.set(last, 0);
+      last.heapIndex = 0;
       this.down(0);
     }
     return first;
@@ -116,12 +113,16 @@ export function rankCanonicalNodeOccurrences(
           neighbors: new Set(),
           incident: 0,
           selectedNeighbors: 0,
+          discovered: false,
+          selected: false,
+          heapIndex: -1,
         },
       ]),
   );
+  const eligible = [...nodes.values()];
   if (
-    [...nodes.values()].some(({ key }) => typeof key !== "string") ||
-    new Set([...nodes.values()].map(({ key }) => key)).size !== nodes.size
+    eligible.some(({ key }) => typeof key !== "string") ||
+    new Set(eligible.map(({ key }) => key)).size !== nodes.size
   ) {
     throw new TypeError(
       "Complete, unique native node ranking identity is required.",
@@ -131,44 +132,67 @@ export function rankCanonicalNodeOccurrences(
     if (!edge.kind.endsWith("-edge") || hidden.has(edge.id)) {
       continue;
     }
-    const endpoints = [...new Set(edge.ends ?? [edge.from, edge.to])].filter(
-      (id) => nodes.has(id),
-    );
+    const endpoints = [...new Set(edge.ends ?? [edge.from, edge.to])]
+      .map((id) => nodes.get(id))
+      .filter(Boolean);
     // Visibility closure has already removed edges with ineligible endpoints.
-    for (const id of endpoints) {
-      const node = nodes.get(id);
+    for (const node of endpoints) {
       node.incident += 1;
       for (const other of endpoints) {
-        if (other !== id) {
+        if (other !== node) {
           node.neighbors.add(other);
         }
       }
     }
+  }
+  // When filters leave only singletons, all component priorities are equal.
+  // Self-loops affect multiplicity inside a component, never its merge key.
+  if (eligible.every((node) => !node.neighbors.size)) {
+    eligible.sort((a, b) => compareKey(a.key, b.key));
+    return Object.freeze(eligible.map((node) => node.id));
   }
   const compareNode = (a, b) =>
     b.selectedNeighbors - a.selectedNeighbors ||
     b.neighbors.size - a.neighbors.size ||
     b.incident - a.incident ||
     compareKey(a.key, b.key);
-  const remaining = new Set(nodes.keys());
-  const components = [];
-  while (remaining.size) {
-    const start = remaining.values().next().value;
+  // Square priorities and cross-multiply exactly. Only the emitted
+  // component's denominator changes between successive heap operations.
+  const merger = new RankingFrontier((a, b) => {
+    const left = a.size * b.denominator;
+    const right = b.size * a.denominator;
+    return left > right ? -1 : left < right ? 1 : compareKey(a.key, b.key);
+  });
+  function addComponent(sequence, key) {
+    merger.insertOrPromote({
+      sequence,
+      key,
+      emitted: 0,
+      size: BigInt(sequence.length),
+      denominator: 1n,
+      heapIndex: -1,
+    });
+  }
+  for (const start of eligible) {
+    if (start.discovered) {
+      continue;
+    }
+    if (!start.neighbors.size) {
+      addComponent([start.id], start.key);
+      continue;
+    }
+    let seed = start;
+    let key = start.key;
     const pending = [start];
-    remaining.delete(start);
-    const members = [];
+    start.discovered = true;
     while (pending.length) {
-      const node = nodes.get(pending.pop());
-      members.push(node);
-      for (const id of node.neighbors) {
-        if (remaining.delete(id)) {
-          pending.push(id);
+      const node = pending.pop();
+      for (const neighbor of node.neighbors) {
+        if (!neighbor.discovered) {
+          neighbor.discovered = true;
+          pending.push(neighbor);
         }
       }
-    }
-    let seed = members[0];
-    let key = seed.key;
-    for (const node of members) {
       if (compareNode(node, seed) < 0) {
         seed = node;
       }
@@ -177,44 +201,32 @@ export function rankCanonicalNodeOccurrences(
       }
     }
     const frontier = new RankingFrontier(compareNode);
-    frontier.update(seed);
-    const selected = new Set();
+    frontier.insertOrPromote(seed);
     const sequence = [];
     while (frontier.rows.length) {
       const node = frontier.take();
-      selected.add(node.id);
+      node.selected = true;
       sequence.push(node.id);
-      for (const id of node.neighbors) {
-        if (selected.has(id)) {
+      for (const neighbor of node.neighbors) {
+        if (neighbor.selected) {
           continue;
         }
-        const neighbor = nodes.get(id);
         neighbor.selectedNeighbors += 1;
-        frontier.update(neighbor);
+        frontier.insertOrPromote(neighbor);
       }
     }
-    components.push({
-      sequence,
-      key,
-      emitted: 0,
-      size: BigInt(sequence.length),
-    });
+    addComponent(sequence, key);
   }
-  // Square priorities and cross-multiply exactly: no floating-point sqrt ties.
-  const merger = new RankingFrontier((a, b) => {
-    const left = a.size * BigInt(b.emitted + 1) ** 2n;
-    const right = b.size * BigInt(a.emitted + 1) ** 2n;
-    return left > right ? -1 : left < right ? 1 : compareKey(a.key, b.key);
-  });
-  for (const component of components) {
-    merger.update(component);
+  if (merger.rows.length === 1) {
+    return Object.freeze(merger.rows[0].sequence);
   }
   const order = [];
   while (merger.rows.length) {
     const component = merger.take();
     order.push(component.sequence[component.emitted++]);
     if (component.emitted < component.sequence.length) {
-      merger.update(component);
+      component.denominator = BigInt(component.emitted + 1) ** 2n;
+      merger.insertOrPromote(component);
     }
   }
   return Object.freeze(order);

@@ -65,15 +65,15 @@ const indices = [
   ],
   [
     "supplemental/field-contract/provenance-index.json",
-    "551b1a9fa54e7fae765ab1167e5a89f02b67973ddcf6143c21639e4af2aca2ca",
+    "e837a760f846bac460ad466bef0f01ebe11acf8f5d4274130a7a8c4239b069fd",
   ],
   [
     "supplemental/mapping-counterexamples/provenance-index.json",
-    "d3faacaded67d017d8f8d590fea87543e684578764d1a2af6889448e6db8f20c",
+    "2c55712a6124edccf012ddb9aeb74eec3cedaadf7d70d214e8f6047c97b64ac3",
   ],
   [
     "supplemental/mapping-counterexamples/auditor-v2/provenance-index.json",
-    "ac480871481f5c3c9f84a01cbcffa905054bd5eb469c74b56d6b1c83b50ac689",
+    "1acbd7bd8ba593be118ee799b38a7a8f44d2c467971f406bb47ef321f54f9fc5",
   ],
 ];
 for (const [path, sha256] of indices) {
