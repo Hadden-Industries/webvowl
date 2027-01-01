@@ -12,6 +12,7 @@
     ".sdlc/**"
   ],
   "runtimeControls": {
+    "maxManagedMemoryBytes": 2147483648,
     "maxCheckTimeMs": 300000
   },
   "defaults": {

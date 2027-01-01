@@ -21,6 +21,7 @@ import {
   resolveJsonQualityPolicy,
   resolveJsonSourceContract,
 } from "@hadden-industries/json-quality";
+import { openRepositoryJsonSession } from "./runRepositoryJsonQuality.mjs";
 import { verifyBundledJsonCoverage } from "./verifyGeneratedRepositoryJson.mjs";
 
 const policy = resolveJsonQualityPolicy(
@@ -31,6 +32,23 @@ const runNode = promisify(execFile);
 function contractFor(path) {
   return resolveJsonSourceContract(path, policy, { tracked: true });
 }
+
+test("the repository session budgets for the corpus index within five minutes", async () => {
+  const session = await openRepositoryJsonSession();
+  try {
+    // Inspect the effective controls without repeating the full CI scan.
+    for await (const event of session.check()) {
+      assert.equal(event.type, "execution");
+      const { maxManagedMemoryBytes, maxCheckTimeMs } = event.resources.runtime;
+      assert.equal(maxManagedMemoryBytes, String(2 * 1024 ** 3));
+      assert.equal(maxCheckTimeMs, String(5 * 60 * 1000));
+      return;
+    }
+    assert.fail("Missing JSON Quality execution event");
+  } finally {
+    await session.close();
+  }
+});
 
 test("tracked JSON keeps its owner's presentation and rewrite policy", () => {
   const vectors = "packages/vowl/conformance/vectors/named-class-structural/";

@@ -94,7 +94,12 @@ node util/verifyGeneratedRepositoryJson.mjs \
 The verifier checks the generated JSON in both layouts before one repository and corpus session.
 That session checks owned physical files and confirms that it observes each bundled JSON path in the storage inventory exactly once.
 A successful run requires a complete repository result.
-The focused probes cover presentation ownership, scoped NFC exemptions, and the missing or duplicate path checks.
+The focused probes cover the effective resource limits, presentation ownership, scoped NFC exemptions, and the missing or duplicate path checks.
+
+The [JSON Quality policy](../.json-quality.json) allows up to 2 GiB of managed memory for a repository check and sets a five-minute deadline.
+The current corpus and its index used about 1.72 GiB of managed memory on Windows.
+Keeping them in memory avoids repeated temporary file reads and writes during the scan.
+Allow additional memory for Node.js and other process overhead.
 
 The independent [corpus storage check](../packages/vowl/conformance/STORAGE.md) verifies bundle and member hashes, JSON locators, and the absence of obsolete loose copies.
 It also covers stored N-Quads.
